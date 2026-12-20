@@ -138,6 +138,12 @@
       "group": "Show gear"
     },
     {
+      "name": "Walmart Tree",
+      "kind": "power",
+      "match": "Walmart Tree",
+      "group": "Show gear"
+    },
+    {
       "name": "Front Porch Lights",
       "kind": "light",
       "entity": "switch.front_porch_lights",
@@ -159,12 +165,6 @@
       "name": "Single Bulb",
       "kind": "light",
       "match": "Single Bulb",
-      "group": "Lights"
-    },
-    {
-      "name": "Walmart Tree",
-      "kind": "light",
-      "match": "Walmart Tree",
       "group": "Lights"
     }
   ],

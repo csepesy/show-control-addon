@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.36"
+VERSION = "1.37"
 
 
 # --------------------------------------------------------------------------
@@ -1593,6 +1593,9 @@ class Monitor:
         """Older configs alerted about the garage any time the sun was down (even at 7 AM).
         Limit that rule to show hours: sunset until tonight's show ends. Also add the front door."""
         devs = self.cfg.setdefault("devices", [])
+        for d in devs:   # Walmart Tree's plug is a power supply for show gear, not a light (Chris, 2026-12-20)
+            if d.get("name") == "Walmart Tree" and d.get("group") == "Lights":
+                d.update(group="Show gear", kind="power")
         if not any(d.get("name") == "Front Door" for d in devs):
             i = next((k + 1 for k, d in enumerate(devs) if d.get("name") == "Garage Door"), 0)
             devs.insert(i, dict(self.FRONT_DOOR))
