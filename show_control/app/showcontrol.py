@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.37"
+VERSION = "1.38"
 
 
 # --------------------------------------------------------------------------
@@ -459,7 +459,8 @@ def check(cond, st, ctx):
         want = [norm(w) for w in (want if isinstance(want, list) else [want])]
         group = norm(cond.get("group", ""))
         hits = [(n, d.get("state")) for n, d in st.devices.items()
-                if (not group or norm(d.get("group")) == group) and norm(d.get("state")) in want]
+                if (not group or norm(d.get("group")) == group) and norm(d.get("state")) in want
+                and not (d.get("lead_in_wait") and norm(d.get("state")) == "off")]
         if hits:
             ctx["device"] = ", ".join(n for n, _ in hits)
             ctx["state"] = ", ".join(sorted({str(v) for _, v in hits}))
@@ -1643,6 +1644,17 @@ class Monitor:
         with self.st.lock:
             for nm, c in self.st.controllers.items():
                 c["expected_restart"] = self.expected_restart(nm)
+            # gear the playlist only switches on after its lead-in (the FM transmitter): don't flag it until then
+            nl = self.night
+            lead_max = float(nc.get("lead_in_max_minutes", 20)) * 60
+            for nm in nc.get("on_after_lead_in", ["FM Transmitter"]):
+                d = self.st.devices.get(nm)
+                if d is None:
+                    continue
+                if nl is not None and norm(d.get("state")) == "on":
+                    nl.setdefault("lead_done", []).append(nm) if nm not in nl.get("lead_done", []) else None
+                d["lead_in_wait"] = bool(nl is not None and nm not in nl.get("lead_done", [])
+                                         and t - nl["start"] < lead_max)
         nn = self.night
         if nn and not nn.get("restart_checked") and t - nn["start"] >= float(nc.get("expected_restart_minutes", 15)) * 60:
             nn["restart_checked"] = True
@@ -1891,7 +1903,7 @@ class Monitor:
         for nm, d in gear.items():
             if not d.get("online"):
                 problems.append(f"{nm} unreachable")
-            elif norm(d.get("state")) == "off":
+            elif norm(d.get("state")) == "off" and not d.get("lead_in_wait"):
                 problems.append(f"{nm} off")
         garage = None
         for nm, d in devs.items():
@@ -1918,7 +1930,9 @@ class Monitor:
         else:
             self.st.event("check", "Pre-show check passed")
             ok_text = (f"{len(ctrls)}/{len(ctrls)} controllers online"
-                       + (f", all {len(gear)} show gear on." if gear else ".") + gtxt)
+                       + ((f", all {len(gear)} show gear on" if not any(d.get("lead_in_wait") for d in gear.values())
+                           else ", show gear on (" + ", ".join(n for n, d in gear.items() if d.get("lead_in_wait"))
+                           + " waits for the lead-in)") + "." if gear else ".") + gtxt)
             self.record_night(pre={"t": now(), "ok": True, "items": [ok_text]})
             if self.night_cfg.get("pre_show_notify_if_ok", True):
                 self.actions.notify("Pre-show check passed: " + ok_text, "Pre-show check")
