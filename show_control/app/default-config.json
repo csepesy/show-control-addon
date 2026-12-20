@@ -316,5 +316,10 @@
       "after_boot_seconds": 60,
       "recheck_minutes": 10
     }
-  ]
+  ],
+  "remote_falcon": {
+    "exclude": [
+      "Christmas PSA"
+    ]
+  }
 }

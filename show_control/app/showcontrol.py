@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.23"
+VERSION = "1.24"
 
 
 # --------------------------------------------------------------------------
@@ -741,6 +741,13 @@ class Monitor:
         self.done = self.load_done()   # checks already run per show day, plus the Remote Falcon counter
         rt = self.done.get("rf_today")
         self.st.rf_today = rt if isinstance(rt, dict) and rt.get("day") == self.show_day() else None
+        if self.st.rf_today:   # drop anything that's now excluded (e.g. the PSA), recount
+            rt = self.st.rf_today
+            rt["songs"] = {k: v for k, v in (rt.get("songs") or {}).items() if not self.rf_excluded(k)}
+            rt["recent"] = [r for r in rt.get("recent") or [] if not self.rf_excluded(r.get("song"))]
+            rt["picks"] = sum(rt["songs"].values())
+            top = max(rt["songs"].items(), key=lambda kv: kv[1]) if rt["songs"] else (None, 0)
+            rt["top"], rt["top_count"] = top
         self.post_due = None
         self.ignored_play = None
         self.serial = {}    # per serial check: online_since, last_check, problem
@@ -1178,17 +1185,19 @@ class Monitor:
         songs = {}
         for n in ns:
             for k, v in ((n.get("rf") or {}).get("songs") or {}).items():
-                songs[k] = songs.get(k, 0) + v
+                if not self.rf_excluded(k):
+                    songs[k] = songs.get(k, 0) + v
         mins = sum(int((n.get("end", 0) - n.get("start", 0)) / 60) for n in ns if n.get("start"))
         week = {
             "from": start.isoformat(), "to": end.isoformat(), "shows": len(ns),
             "clean": sum(1 for n in ns if n.get("clean")),
             "songs": sum(n.get("songs") or 0 for n in ns),
             "hours": round(mins / 60, 1),
-            "picks": sum((n.get("rf") or {}).get("picks", 0) for n in ns),
+            "picks": sum(songs.values()),
             "top_requests": [[k, v] for k, v in sorted(songs.items(), key=lambda kv: -kv[1])[:15]],
             "drops": tally("drops"), "reboots": tally("reboots"), "cycles": tally("cycles"),
-            "nights": [{"day": n["day"], "songs": n.get("songs") or 0, "picks": (n.get("rf") or {}).get("picks", 0),
+            "nights": [{"day": n["day"], "songs": n.get("songs") or 0,
+                        "picks": sum(v for k, v in ((n.get("rf") or {}).get("songs") or {}).items() if not self.rf_excluded(k)),
                         "clean": n.get("clean")} for n in sorted(ns, key=lambda n: n["day"])],
         }
         return week
@@ -1202,16 +1211,18 @@ class Monitor:
         songs, per_night, mode = {}, [], None
         for n in sorted(ns, key=lambda n: n["day"]):
             rf = n.get("rf") or {}
-            for k, v in (rf.get("songs") or {}).items():
+            kept = {k: v for k, v in (rf.get("songs") or {}).items() if not self.rf_excluded(k)}
+            for k, v in kept.items():
                 songs[k] = songs.get(k, 0) + v
             mode = rf.get("mode") or mode
             if n.get("lines"):
-                per_night.append({"day": n["day"], "picks": rf.get("picks", 0)})
+                per_night.append({"day": n["day"], "picks": sum(kept.values())})
         if rt and start <= today <= end:
-            for k, v in (rt.get("songs") or {}).items():
+            kept = {k: v for k, v in (rt.get("songs") or {}).items() if not self.rf_excluded(k)}
+            for k, v in kept.items():
                 songs[k] = songs.get(k, 0) + v
             mode = rt.get("mode") or mode
-            per_night.append({"day": today, "picks": rt.get("picks", 0), "live": True})
+            per_night.append({"day": today, "picks": sum(kept.values()), "live": True})
         return {"from": start, "to": end, "picks": sum(songs.values()), "shows": len(per_night),
                 "mode": mode, "songs": sorted(([k, v] for k, v in songs.items()), key=lambda kv: -kv[1]),
                 "nights": per_night}
@@ -1356,10 +1367,18 @@ class Monitor:
         # FPP's clock may differ from ours a little; count anything since shortly before the show started
         if ins.get("ok") and ins.get("sequence") and key != rf["last"] and at >= n["start"] - 120:
             name = re.sub(r"\.fseq$", "", str(ins["sequence"]), flags=re.I)
+            if self.rf_excluded(name):
+                rf["last"] = key
+                return
             rf["picks"] += 1
             rf["songs"][name] = rf["songs"].get(name, 0) + 1
             self.count_rf_today(name, rf["mode"])
         rf["last"] = key
+
+    def rf_excluded(self, song):
+        """Songs FPP plays on its own (like the PSA every 5 songs) aren't viewer requests."""
+        ex = [norm(x) for x in (self.cfg.get("remote_falcon") or {}).get("exclude", ["Christmas PSA"])]
+        return norm(song) in ex
 
     def count_rf_today(self, song, mode=None):
         """Live counter of viewer picks for today's show (resets each show day, survives restarts)."""

@@ -252,6 +252,7 @@
 @media (max-width:600px){.rfrow{grid-template-columns:1fr 36px;grid-template-areas:"n c" "t t";row-gap:4px}.rfname{grid-area:n}.rfcount{grid-area:c}.rftrack{grid-area:t}.rfn{font-size:48px}}
 .rfrange{display:flex;gap:10px;flex-wrap:wrap;margin:-2px 0 12px}
 .rfrange label{font-size:12px;color:var(--dim);display:flex;align-items:center;gap:6px}
+.rfrange.locked input{opacity:.6;cursor:default}
 .rfrange input{background:rgba(255,255,255,.06);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:5px 8px;font:inherit;font-size:13px;color-scheme:dark}
 </style>
 </head>
@@ -285,7 +286,7 @@
     <div class="ph"><h2>🎄 Remote Falcon</h2>
       <div class="seg" id="rfseg"><button data-v="today" class="on">Today</button><button data-v="week">Week</button><button data-v="month">Month</button><button data-v="custom">Custom</button></div>
     </div>
-    <div class="rfrange" id="rfrange" hidden>
+    <div class="rfrange" id="rfrange">
       <label>From <input type="date" id="rffrom"></label>
       <label>To <input type="date" id="rfto"></label>
     </div>
@@ -716,6 +717,12 @@ function rangeFor(view) {
   if (view === "custom") return [$("rffrom").value || today, $("rfto").value || today];
   return [today, today];
 }
+function syncRangeInputs() {
+  const custom = rfView === "custom";
+  for (const id of ["rffrom", "rfto"]) $(id).disabled = !custom;
+  $("rfrange").classList.toggle("locked", !custom);
+  if (!custom) { const [a, b] = rangeFor(rfView); $("rffrom").value = a; $("rfto").value = b; }
+}
 async function fetchRange(force) {
   if (rfView === "today" || rfBusy) return;
   const [a, b] = rangeFor(rfView);
@@ -785,11 +792,12 @@ function animateNumber(node, to) {
 }
 document.addEventListener("DOMContentLoaded", () => {
   const today = showDayNow();
-  $("rffrom").value = today.slice(0, 8) + "01"; $("rfto").value = today; $("rfto").max = today; $("rffrom").max = today;
+  $("rfto").max = today; $("rffrom").max = today;
+  syncRangeInputs();
   for (const b of document.querySelectorAll("#rfseg button")) b.addEventListener("click", () => {
     rfView = b.dataset.v; rfRange = null; rfKey = "";
     for (const x of document.querySelectorAll("#rfseg button")) x.classList.toggle("on", x === b);
-    $("rfrange").hidden = rfView !== "custom";
+    syncRangeInputs();
     if (rfData) renderRF(rfData);
     fetchRange(true);
   });
