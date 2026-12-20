@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.24"
+VERSION = "1.25"
 
 
 # --------------------------------------------------------------------------
@@ -145,6 +145,7 @@ class ShowState:
         self.nights = []   # saved show-night records, newest first
         self.rf_today = None   # live Remote Falcon counter for the current show day
         self.rf_ok = None      # True once the Remote Falcon plugin status has been read
+        self.rf_error = ""
         self.week = None       # last-7-nights roll-up
         self.rule_info = {}     # name -> {last_fired, fire_count, enabled}
         self.updated = 0
@@ -170,6 +171,7 @@ class ShowState:
                 "rf_today": (copy.deepcopy(self.rf_today)
                              if self.rf_today and self.rf_today.get("day") == Monitor.show_day() else None),
                 "rf_ok": self.rf_ok,
+                "rf_error": self.rf_error,
                 "week": copy.deepcopy(self.week),
             }
 
@@ -1351,10 +1353,12 @@ class Monitor:
                 self.st.event("error", f"Remote Falcon plugin status not readable on FPP ({e}). "
                                        f"Updating the Remote Falcon plugin in FPP may fix this.")
             self.rf_ok = self.st.rf_ok = False
+            self.st.rf_error = f"Can't read the Remote Falcon plugin on FPP ({e})"
             return
         if self.rf_ok is not True:
             self.st.event("system", "Reading Remote Falcon plugin status on FPP; counting viewer picks")
         self.rf_ok = self.st.rf_ok = True
+        self.st.rf_error = ""
         status = d.get("status") or {}
         rf = n.setdefault("rfp", {"picks": 0, "songs": {}, "last": None, "mode": None})
         rf["mode"] = status.get("viewerControlMode") or rf["mode"]

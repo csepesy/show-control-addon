@@ -254,6 +254,7 @@
 .rfrange label{font-size:12px;color:var(--dim);display:flex;align-items:center;gap:6px}
 .rfrange.locked input{opacity:.6;cursor:default}
 .rfrange input{background:rgba(255,255,255,.06);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:5px 8px;font:inherit;font-size:13px;color-scheme:dark}
+.rferr{font-size:13px;color:var(--warn);background:rgba(251,191,36,.1);border:1px solid rgba(251,191,36,.3);border-radius:10px;padding:8px 10px;margin-bottom:8px}
 </style>
 </head>
 <body>
@@ -734,14 +735,13 @@ async function fetchRange(force) {
   } catch (e) { /* try again on the next refresh */ } finally { rfBusy = false; }
 }
 function renderRF(d) {
-  const show = !!(d.rf_today || d.rf_ok || (d.week && d.week.picks) || (d.nights || []).some((n) => n.rf));
-  $("rfpanel").hidden = !show;
-  if (!show) return;
+  // Always shown: an empty section says why, instead of vanishing
+  $("rfpanel").hidden = false;
   rfData = d;
   if (rfView !== "today") fetchRange(false);
   const rt = d.rf_today || { picks: 0, songs: {}, recent: [] };
   const src = rfView === "today" ? null : rfRange;
-  const key = JSON.stringify([rfView, rfView === "today" ? rt : src]);
+  const key = JSON.stringify([rfView, rfView === "today" ? rt : src, d.rf_error, d.fpp && d.fpp.status]);
   if (key === rfKey) return;
   rfKey = key;
   const voting = (src ? src.mode : rt.mode) === "voting";
@@ -771,7 +771,14 @@ function renderRF(d) {
       el("div", "rfk2", `${src.shows} show${src.shows === 1 ? "" : "s"} · busiest ${fmt(best.day)} (${best.picks})`));
   }
   const box = $("rfbars"); box.replaceChildren();
-  if (!rows.length) { box.append(el("div", "empty", rfView === "today" ? "No requests yet tonight. They'll show up here as viewers pick songs." : "No requests saved for these dates.")); return; }
+  if (d.rf_error && rfView === "today") box.append(el("div", "rferr", "⚠ " + d.rf_error));
+  if (!rows.length) {
+    const playing = d.fpp && d.fpp.status === "playing";
+    box.append(el("div", "empty", rfView !== "today" ? "No requests saved for these dates."
+      : playing ? "No requests yet tonight. They'll show up here as viewers pick songs."
+      : "Requests are counted while the show is playing. They'll show up here once it starts."));
+    return;
+  }
   const max = rows[0][1];
   rows.slice(0, 12).forEach(([song, n], i) => {
     const r = el("div", "rfrow" + (i === 0 ? " top" : ""));
