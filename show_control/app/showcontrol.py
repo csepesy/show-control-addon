@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.38"
+VERSION = "1.39"
 
 
 # --------------------------------------------------------------------------
@@ -814,6 +814,8 @@ class Monitor:
                 self.late_night = saved       # a show ended while Show Control was down: summarize it now
         self.rf = RemoteFalcon(cfg.get("remote_falcon"))
         self.rf_last = 0
+        self.rf_log_ok = None
+        self.rf_log_last = 0
         self.rf_ok = None
 
     # ---- power cycling ----
@@ -1746,6 +1748,83 @@ class Monitor:
                         end = n["last_t"] + 300   # picked back up after the show had already ended
                     threading.Thread(target=self.safe_summary, args=(n, end), daemon=True).start()
 
+    RF_LOG_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}:\d{2} [AP]M): "
+                             r"(?:Queuing|Playing) (requested|winning) sequence (.+?) at index", re.I)
+
+    def poll_rf_log(self):
+        """Count tonight's viewer requests from the Remote Falcon plugin's own log on FPP.
+        Every request it queues is logged with a time, so this catches every pick, survives
+        restarts and updates, and can rebuild a count that was missed."""
+        rfc = self.cfg.get("remote_falcon", {})
+        if self.demo or not self.fpp.host or rfc.get("use_plugin_log", True) is False:
+            return
+        t = now()
+        if t - getattr(self, "rf_log_last", 0) < float(rfc.get("log_poll_seconds", 30)):
+            return
+        self.rf_log_last = t
+        text = None
+        for d in ("logs", "Logs"):
+            try:
+                url = f"{self.fpp.base}/api/file/{d}/plugin-remote-falcon.log?tail={int(rfc.get('log_tail_lines', 4000))}"
+                req = urllib.request.Request(url, headers={"Accept": "text/plain"})
+                with LAN.open(req, timeout=8) as resp:
+                    text = resp.read().decode("utf-8", "replace")
+                if text and "<html" not in text[:200].lower():
+                    break
+                text = None
+            except Exception:
+                text = None
+        if text is None:
+            if self.rf_log_ok is not False:
+                self.st.event("system", "Remote Falcon log not readable on FPP; counting from the plugin status instead")
+            self.rf_log_ok = False
+            return
+        if self.rf_log_ok is not True:
+            self.st.event("system", "Counting Remote Falcon requests from the plugin's log on FPP")
+        self.rf_log_ok = True
+        day = self.show_day()
+        day_start = dt.datetime.combine(dt.date.fromisoformat(day), dt.time(12, 0)).timestamp()
+        songs, hours, recent, mode = {}, {}, [], None
+        for line in text.splitlines():
+            m = self.RF_LOG_LINE.match(line.strip())
+            if not m:
+                continue
+            try:
+                ts = dt.datetime.strptime(m.group(1), "%Y-%m-%d %I:%M:%S %p").timestamp()
+            except ValueError:
+                continue
+            if ts < day_start or ts > t + 600:
+                continue
+            name = re.sub(r"\.fseq$", "", m.group(3).strip(), flags=re.I)
+            if self.rf_excluded(name):
+                continue
+            mode = "voting" if m.group(2).lower() == "winning" else "jukebox"
+            songs[name] = songs.get(name, 0) + 1
+            hr = dt.datetime.fromtimestamp(ts).strftime("%H")
+            hours[hr] = hours.get(hr, 0) + 1
+            recent.insert(0, {"t": ts, "song": name})
+        picks = sum(songs.values())
+        with self.st.lock:
+            old = self.st.rf_today if (self.st.rf_today or {}).get("day") == day else None
+            if old and old.get("picks", 0) > picks and old.get("source") != "log":
+                return   # the log was trimmed; keep the bigger live count
+            prev = old.get("picks", 0) if old else 0
+            top = max(songs.items(), key=lambda kv: kv[1]) if songs else (None, 0)
+            rt = self.st.rf_today = {"day": day, "picks": picks, "songs": songs, "hours": hours,
+                                     "recent": recent[:10], "mode": mode or (old or {}).get("mode"),
+                                     "top": top[0], "top_count": top[1], "source": "log"}
+            self.done["rf_today"] = copy.deepcopy(rt)
+        n = self.night
+        if n is not None:
+            n["rfp"] = {"picks": picks, "songs": dict(songs), "hours": dict(hours), "mode": rt["mode"],
+                        "last": None, "from_log": True}
+        if picks != prev:
+            self.save_state()
+            for r in reversed(recent[:max(0, picks - prev)]):
+                self.st.event("request", f"Viewer pick tonight: {r['song']}")
+        self.st.rf_ok = True
+        self.st.rf_error = ""
+
     def poll_rf_plugin(self, n):
         """Read the Remote Falcon FPP plugin's own status page on the player (read-only,
         no API keys). Each viewer request or vote winner that FPP plays shows up as a new
@@ -1767,6 +1846,8 @@ class Monitor:
         self.rf_ok = self.st.rf_ok = True
         self.st.rf_error = ""
         status = d.get("status") or {}
+        if self.rf_log_ok:
+            return   # the plugin log is the better source and already counts everything
         rf = n.setdefault("rfp", {"picks": 0, "songs": {}, "last": None, "mode": None})
         rf["mode"] = status.get("viewerControlMode") or rf["mode"]
         ins = status.get("lastInsert") or {}
@@ -2159,7 +2240,7 @@ class Monitor:
         self.actions.notify(msg, "Tonight's show")
 
     def tick(self):
-        jobs = [self.poll_fpp, self.poll_controllers, self.poll_devices, self.poll_weather]
+        jobs = [self.poll_fpp, self.poll_controllers, self.poll_devices, self.poll_weather, self.poll_rf_log]
         first_run = not self.st.updated
         if first_run:
             self.match_plugs(force=True)
