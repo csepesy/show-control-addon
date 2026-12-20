@@ -456,7 +456,7 @@ const ago = (t) => { if (!t) return "never"; const s = Math.max(0, Math.round(Da
   if (s < 86400) return Math.round(s / 3600) + "h"; return Math.round(s / 86400) + "d"; };
 const clock = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const low = (s) => String(s ?? "").toLowerCase();
-const icons = { light: "💡", power: "🔌", network: "📶", fan: "🌀", radio: "📻", sensor: "🌡️", other: "⚙️" };
+const icons = { door: "🚪", light: "💡", power: "🔌", network: "📶", fan: "🌀", radio: "📻", sensor: "🌡️", other: "⚙️" };
 const isOn = (s) => ["on", "open", "opening", "home", "online", "playing"].includes(low(s));
 
 async function post(url, body) {

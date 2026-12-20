@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.33"
+VERSION = "1.34"
 
 
 # --------------------------------------------------------------------------
@@ -759,6 +759,8 @@ class Monitor:
         self.plug_notes = {}
         self.last_plug_match = 0
         self.cycling = set()
+        self.cfg = cfg
+        self.migrate_rules()
         rules = list(cfg.get("rules", [])) + self.auto_power_cycle_rules()
         self.engine = RuleEngine(rules, st, self.actions)
         self.interval = float(cfg.get("poll_seconds", 10))
@@ -796,7 +798,6 @@ class Monitor:
         self.st.week = self.compute_week()
         self.st.season = self.compute_season()
         self.st.rf_exclude = (self.cfg.get("remote_falcon") or {}).get("exclude", ["Christmas PSA"])
-        self.migrate_rules()
         try:
             self.recover_requests()
         except Exception as e:
@@ -856,6 +857,11 @@ class Monitor:
             return
         switches = [(s["entity_id"], (s.get("attributes") or {}).get("friendly_name", s["entity_id"]))
                     for s in states if str(s.get("entity_id", "")).startswith("switch.")]
+        sensors_all = [(s["entity_id"], (s.get("attributes") or {}).get("friendly_name", s["entity_id"]),
+                        (s.get("attributes") or {}).get("device_class"))
+                       for s in states if str(s.get("entity_id", "")).startswith("binary_sensor.")]
+        doorish = [(e, n) for e, n, dc in sensors_all if dc in ("door", "opening", "garage_door")]
+        binaries = doorish or [(e, n) for e, n, dc in sensors_all]
         plug_state = {s["entity_id"]: s.get("state") for s in states}
         links = self.done.get("links") or {}
         self.st.links = dict(links)
@@ -894,7 +900,7 @@ class Monitor:
             if links.get(d["name"]):
                 ent, note = links[d["name"]], ""
             else:
-                ent, note = match_plug(label, switches)
+                ent, note = match_plug(label, binaries if d.get("domain") == "binary_sensor" else switches)
             if ent != self.dev_entity.get(d["name"]):
                 self.st.event("plug", f"{d['name']} is {ent}" if ent else
                               f"No Home Assistant switch found for {d['name']} ({note})")
@@ -1282,12 +1288,12 @@ class Monitor:
                                              "since": now(), "online": ok,
                                              "group": d.get("group", "Around the house"),
                                              "note": d.get("note", ""),
-                                             "switchable": bool(entity or d.get("set_url")),
-                                             "matchable": bool(d.get("match")) and not d.get("entity"),
+                                             "switchable": bool(entity or d.get("set_url")) and d.get("domain", "switch") == "switch",
+                                             "matchable": bool(d.get("match")) and not d.get("entity") and d.get("domain", "switch") == "switch",
                                              "entity": entity}
                     continue
-                cur["switchable"] = bool(entity or d.get("set_url"))
-                cur["matchable"] = bool(d.get("match")) and not d.get("entity")
+                cur["switchable"] = bool(entity or d.get("set_url")) and d.get("domain", "switch") == "switch"
+                cur["matchable"] = bool(d.get("match")) and not d.get("entity") and d.get("domain", "switch") == "switch"
                 cur["entity"] = entity
                 if norm(cur["state"]) != norm(state):
                     self.st.event("device", f"{name}: {cur['state']} -> {state}")
@@ -1576,9 +1582,24 @@ class Monitor:
             days = ", ".join(sorted(set(d for d in found if d)))
             self.st.event("system", f"Recovered saved show data for {days}")
 
+    FRONT_DOOR = {"name": "Front Door", "kind": "door", "match": "Front Door", "domain": "binary_sensor",
+                  "map": {"on": "open", "off": "closed"}, "group": "Around the house"}
+    FRONT_DOOR_RULE = {"name": "Front door left open during the show", "when": {"device": "Front Door", "is": "open"},
+                       "for_seconds": 300, "only_if": {"show_hours": True},
+                       "do": [{"notify": "Front door has been open 5 minutes and the show is on", "title": "Front door open"}],
+                       "description": "Alert if the front door is open 5 minutes between sunset and the end of the show"}
+
     def migrate_rules(self):
         """Older configs alerted about the garage any time the sun was down (even at 7 AM).
-        Limit that rule to show hours: sunset until tonight's show ends."""
+        Limit that rule to show hours: sunset until tonight's show ends. Also add the front door."""
+        devs = self.cfg.setdefault("devices", [])
+        if not any(d.get("name") == "Front Door" for d in devs):
+            i = next((k + 1 for k, d in enumerate(devs) if d.get("name") == "Garage Door"), 0)
+            devs.insert(i, dict(self.FRONT_DOOR))
+        rules = self.cfg.setdefault("rules", [])
+        if not any(r.get("name") == self.FRONT_DOOR_RULE["name"] for r in rules):
+            i = next((k + 1 for k, r in enumerate(rules) if "Garage" in r.get("name", "")), len(rules))
+            rules.insert(i, json.loads(json.dumps(self.FRONT_DOOR_RULE)))
         for r in self.cfg.get("rules", []):
             if r.get("name") == "Garage left open after sunset" and r.get("only_if") == {"sun": "down"}:
                 r["name"] = "Garage left open during the show"

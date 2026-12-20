@@ -78,6 +78,17 @@
       "group": "Around the house"
     },
     {
+      "name": "Front Door",
+      "kind": "door",
+      "match": "Front Door",
+      "domain": "binary_sensor",
+      "map": {
+        "on": "open",
+        "off": "closed"
+      },
+      "group": "Around the house"
+    },
+    {
       "name": "FM Transmitter",
       "kind": "radio",
       "match": "FM Transmitter",
@@ -251,6 +262,24 @@
         }
       ],
       "description": "Alert if the garage door is open 5 minutes between sunset and the end of the show"
+    },
+    {
+      "name": "Front door left open during the show",
+      "when": {
+        "device": "Front Door",
+        "is": "open"
+      },
+      "for_seconds": 300,
+      "only_if": {
+        "show_hours": true
+      },
+      "do": [
+        {
+          "notify": "Front door has been open 5 minutes and the show is on",
+          "title": "Front door open"
+        }
+      ],
+      "description": "Alert if the front door is open 5 minutes between sunset and the end of the show"
     },
     {
       "name": "FPP went offline",
