@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.39"
+VERSION = "1.40"
 
 
 # --------------------------------------------------------------------------
@@ -2503,6 +2503,8 @@ def make_handler(st, mon, cfg):
                 snap["summary"] = summarize(snap)
                 snap["show_name"] = cfg.get("show_name", "My Light Show")
                 snap["quick_playlists"] = cfg.get("quick_playlists", [])
+                lu = str(cfg.get("listen_url") or "").strip()
+                snap["listen_url"] = lu if lu.startswith(("https://", "http://")) else ""
                 return self.send(200, snap)
             if path.startswith("/api/camera/") or path.startswith("/api/camera-stream/"):
                 return self.camera(path)
@@ -2798,6 +2800,8 @@ def main():
                 cfg.setdefault("cloud_relay", {})
                 cfg["cloud_relay"]["url"] = opts["relay_url"].strip()
                 cfg["cloud_relay"]["push_key"] = opts["relay_push_key"].strip()
+            if (opts.get("listen_url") or "").strip():
+                cfg["listen_url"] = opts["listen_url"].strip()
             if opts.get("remote_falcon_access_token"):
                 cfg.setdefault("remote_falcon", {})
                 cfg["remote_falcon"]["access_token"] = opts["remote_falcon_access_token"].strip()

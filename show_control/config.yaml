@@ -1,5 +1,5 @@
 name: Show Control
-version: "1.39.0"
+version: "1.40.0"
 slug: show_control
 description: Automations and a status dashboard for your FPP light show
 arch:
@@ -20,10 +20,12 @@ map:
 options:
   remote_falcon_access_token: ""
   remote_falcon_secret_key: ""
+  listen_url: ""
   relay_url: ""
   relay_push_key: ""
 schema:
   remote_falcon_access_token: str?
   remote_falcon_secret_key: password?
+  listen_url: str?
   relay_url: str?
   relay_push_key: password?
