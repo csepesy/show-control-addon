@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.29"
+VERSION = "1.30"
 
 
 # --------------------------------------------------------------------------
@@ -787,6 +787,10 @@ class Monitor:
         self.st.season = self.compute_season()
         self.st.rf_exclude = (self.cfg.get("remote_falcon") or {}).get("exclude", ["Christmas PSA"])
         self.migrate_rules()
+        try:
+            self.recover_requests()
+        except Exception as e:
+            self.st.event("error", f"Couldn't recover older request counts: {e}")
         self.late_night = None
         saved = self.done.get("night")
         if isinstance(saved, dict) and saved.get("start") and not self.demo:
@@ -1453,6 +1457,103 @@ class Monitor:
             except Exception as e:
                 self.st.event("system", f"Couldn't save show-night state: {e}")
 
+    OLD_CONFIG_DIRS = ("/addon_configs/local_show_control",)   # the pre-GitHub local add-on
+
+    @staticmethod
+    def merge_rf(a, b):
+        """Combine two request tallies for the same night. If they overlap (same picks seen by
+        both), keep the larger count per song instead of adding them up."""
+        if not a:
+            return copy.deepcopy(b)
+        if not b:
+            return copy.deepcopy(a)
+        ta = {round(float(r.get("t", 0))) for r in a.get("recent") or []}
+        tb = {round(float(r.get("t", 0))) for r in b.get("recent") or []}
+        overlap = bool(ta & tb)
+        out = {"mode": a.get("mode") or b.get("mode")}
+        for key in ("songs", "hours"):
+            m = dict(a.get(key) or {})
+            for k, v in (b.get(key) or {}).items():
+                m[k] = max(m.get(k, 0), v) if overlap else m.get(k, 0) + v
+            out[key] = m
+        out["picks"] = sum(out["songs"].values())
+        return out
+
+    def archive_rf_day(self, rt, note):
+        """Put a day's request counter into that night's saved record (so Week, Month and
+        Season keep it) when the night itself was never summarized."""
+        if not rt or not rt.get("day") or not rt.get("songs"):
+            return False
+        day = rt["day"]
+        kept = {"mode": rt.get("mode"), "songs": dict(rt.get("songs") or {}), "hours": dict(rt.get("hours") or {}),
+                "recent": list(rt.get("recent") or [])}
+        kept["picks"] = sum(kept["songs"].values())
+        with self.st.lock:
+            rec = next((r for r in self.st.nights if r.get("day") == day), None)
+        if rec and rec.get("rf") and sum((rec["rf"].get("songs") or {}).values()) >= kept["picks"]:
+            return False
+        rf = self.merge_rf(rec.get("rf") if rec else None, kept)
+        rf.pop("recent", None)
+        fields = {"rf": rf}
+        if not rec or not rec.get("lines"):
+            ts = [r["t"] for r in kept["recent"] if r.get("t")]
+            fields.update(playlist=(rec or {}).get("playlist") or "Christmas 2026", recovered=True,
+                          lines=[note, f"{rf['picks']} viewer requests saved."])
+            if ts and not (rec or {}).get("start"):
+                fields.update(start=min(ts), end=max(ts))
+        self.record_night(day=day, **fields)
+        return True
+
+    def recover_requests(self):
+        """Older versions kept tonight's requests only in the live counter, and moving to the
+        GitHub add-on started a fresh config folder. Pull back anything that was left behind."""
+        if self.demo or not self.state_path:
+            return
+        today = self.show_day()
+        found = []
+        # 1. the old local add-on's folder (read-only), if Home Assistant shares it with us
+        for old in self.OLD_CONFIG_DIRS:
+            if not os.path.isdir(old) or os.path.realpath(old) == os.path.realpath(os.path.dirname(self.state_path)):
+                continue
+            try:
+                with open(os.path.join(old, "show-nights.json"), encoding="utf-8") as fh:
+                    for rec in json.load(fh):
+                        with self.st.lock:
+                            mine = next((r for r in self.st.nights if r.get("day") == rec.get("day")), None)
+                        if mine is None:
+                            self.record_night(**rec); found.append(rec.get("day"))
+                        elif rec.get("rf") and not mine.get("rf"):
+                            self.record_night(day=rec["day"], rf=rec["rf"]); found.append(rec.get("day"))
+            except FileNotFoundError:
+                pass
+            try:
+                with open(os.path.join(old, ".show-night-state.json"), encoding="utf-8") as fh:
+                    ort = (json.load(fh) or {}).get("rf_today")
+                if isinstance(ort, dict) and ort.get("day"):
+                    mine = self.done.get("rf_today")
+                    if isinstance(mine, dict) and mine.get("day") == ort["day"]:
+                        merged = self.merge_rf(mine, ort)
+                        merged.update(day=ort["day"], recent=(mine.get("recent") or []) + (ort.get("recent") or []))
+                        ort = merged
+                    if ort["day"] == today:
+                        self.done["rf_today"] = ort
+                    elif self.archive_rf_day(ort, "Recovered from the old Show Control add-on."):
+                        found.append(ort["day"])
+            except FileNotFoundError:
+                pass
+            break
+        # 2. our own counter from an earlier night that never got its summary saved
+        rt = self.done.get("rf_today")
+        if isinstance(rt, dict) and rt.get("day") and rt["day"] != today:
+            if self.archive_rf_day(rt, "The summary wasn't saved that night; request counts recovered."):
+                found.append(rt["day"])
+        if isinstance(self.done.get("rf_today"), dict) and self.done["rf_today"].get("day") == today:
+            self.st.rf_today = self.done["rf_today"]
+        if found:
+            self.save_state()
+            days = ", ".join(sorted(set(d for d in found if d)))
+            self.st.event("system", f"Recovered saved show data for {days}")
+
     def migrate_rules(self):
         """Older configs alerted about the garage any time the sun was down (even at 7 AM).
         Limit that rule to show hours: sunset until tonight's show ends."""
@@ -1601,6 +1702,7 @@ class Monitor:
         day = self.show_day()
         with self.st.lock:
             rt = self.st.rf_today
+            old = rt if rt and rt.get("day") != day else None
             if not rt or rt.get("day") != day:
                 rt = self.st.rf_today = {"day": day, "picks": 0, "songs": {}, "recent": [], "mode": mode}
             rt["picks"] += 1
@@ -1613,6 +1715,11 @@ class Monitor:
             rt["top"], rt["top_count"] = top
             self.done["rf_today"] = copy.deepcopy(rt)
         self.save_state()
+        if old:
+            try:
+                self.archive_rf_day(old, "The summary wasn't saved that night; request counts recovered.")
+            except Exception:
+                pass
         self.st.event("request", f"Viewer pick #{rt['picks']} tonight: {song}")
 
     def poll_remote_falcon(self, n):

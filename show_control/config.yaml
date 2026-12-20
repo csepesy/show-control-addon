@@ -1,5 +1,5 @@
 name: Show Control
-version: "1.29.0"
+version: "1.30.0"
 slug: show_control
 description: Automations and a status dashboard for your FPP light show
 arch:
@@ -16,6 +16,7 @@ panel_icon: mdi:pine-tree
 panel_title: Light Show
 map:
   - addon_config:rw
+  - all_addon_configs:ro
 options:
   remote_falcon_access_token: ""
   remote_falcon_secret_key: ""
