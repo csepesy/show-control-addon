@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.26"
+VERSION = "1.27"
 
 
 # --------------------------------------------------------------------------
@@ -144,9 +144,12 @@ class ShowState:
         self.events = deque(maxlen=1500)
         self.nights = []   # saved show-night records, newest first
         self.rf_today = None   # live Remote Falcon counter for the current show day
+        self.weather = None    # tonight's forecast and any weather warnings
         self.rf_ok = None      # True once the Remote Falcon plugin status has been read
         self.rf_error = ""
         self.week = None       # last-7-nights roll-up
+        self.season = None     # whole-season roll-up
+        self.rf_exclude = ["Christmas PSA"]
         self.rule_info = {}     # name -> {last_fired, fire_count, enabled}
         self.updated = 0
 
@@ -171,8 +174,11 @@ class ShowState:
                 "rf_today": (copy.deepcopy(self.rf_today)
                              if self.rf_today and self.rf_today.get("day") == Monitor.show_day() else None),
                 "rf_ok": self.rf_ok,
+                "weather": copy.deepcopy(self.weather),
                 "rf_error": self.rf_error,
                 "week": copy.deepcopy(self.week),
+                "season": copy.deepcopy(self.season),
+                "rf_exclude": list(self.rf_exclude),
             }
 
 
@@ -247,6 +253,16 @@ class HomeAssistant:
     def state(self, entity):
         d = http_json(f"{self.url}/api/states/{entity}", headers=self._h())
         return d.get("state") if isinstance(d, dict) else None
+
+    def state_full(self, entity):
+        d = http_json(f"{self.url}/api/states/{entity}", headers=self._h())
+        return d if isinstance(d, dict) else None
+
+    def forecast(self, entity, kind="hourly"):
+        d = http_json(f"{self.url}/api/services/weather/get_forecasts?return_response", method="POST",
+                      body={"entity_id": entity, "type": kind}, headers=self._h(), timeout=10)
+        resp = (d or {}).get("service_response") or {} if isinstance(d, dict) else {}
+        return ((resp.get(entity) or {}).get("forecast")) or []
 
     def camera_image(self, entity):
         req = urllib.request.Request(f"{self.url}/api/camera_proxy/{entity}", headers=self._h())
@@ -754,6 +770,9 @@ class Monitor:
         self.ignored_play = None
         self.serial = {}    # per serial check: online_since, last_check, problem
         self.last_publish = 0
+        self.weather_last = 0
+        self.weather_entity = None
+        self.weather_ok = None
         self.last_relay = 0
         self.relay_sig = None
         self.relay_ok = None
@@ -761,6 +780,8 @@ class Monitor:
         self.history_path = os.path.join(os.path.dirname(self.state_path), "show-nights.json") if self.state_path else None
         self.st.nights = self.load_nights()
         self.st.week = self.compute_week()
+        self.st.season = self.compute_season()
+        self.st.rf_exclude = (self.cfg.get("remote_falcon") or {}).get("exclude", ["Christmas PSA"])
         self.rf = RemoteFalcon(cfg.get("remote_falcon"))
         self.rf_last = 0
         self.rf_ok = None
@@ -1095,6 +1116,98 @@ class Monitor:
         if prev and sun and prev != sun:
             self.st.event("sun", "Sunset" if sun == "down" else "Sunrise")
 
+    # ---- weather guard ----
+    RAINY = {"rainy", "pouring", "lightning", "lightning-rainy", "hail", "snowy", "snowy-rainy"}
+
+    def poll_weather(self):
+        """Check tonight's hourly forecast for the show window: rain, wind, freezing temps."""
+        wc = self.cfg.get("weather", {})
+        if wc.get("enabled", True) is False:
+            return
+        t = now()
+        if t - self.weather_last < float(wc.get("check_minutes", 30)) * 60:
+            return
+        self.weather_last = t
+        try:
+            if self.demo:
+                sunset = t + 3600
+                unit, wunit = "°F", "mph"
+                fc = [{"datetime": dt.datetime.fromtimestamp(sunset + h * 3600).isoformat(), "temperature": 34 - h,
+                       "precipitation_probability": [10, 20, 60, 70, 30, 10][h], "condition": "rainy" if h in (2, 3) else "cloudy",
+                       "wind_speed": 8 + h * 3, "wind_gust_speed": 14 + h * 5} for h in range(6)]
+                entity = "weather.demo"
+            elif self.ha.enabled:
+                entity = wc.get("entity") or self.weather_entity
+                if not entity:
+                    entity = next((s["entity_id"] for s in self.ha.all_states()
+                                   if str(s.get("entity_id", "")).startswith("weather.")), None)
+                    self.weather_entity = entity
+                if not entity:
+                    return
+                w = self.ha.state_full(entity) or {}
+                attrs = w.get("attributes") or {}
+                unit = attrs.get("temperature_unit", "°F")
+                wunit = attrs.get("wind_speed_unit", "mph")
+                sun = self.ha.state_full("sun.sun") or {}
+                ns = (sun.get("attributes") or {}).get("next_setting")
+                sunset = dt.datetime.fromisoformat(ns.replace("Z", "+00:00")).timestamp() if ns else t
+                if sun.get("state") == "below_horizon":
+                    sunset = min(sunset, t)   # the show may already be on
+                fc = self.ha.forecast(entity, "hourly")
+            else:
+                return
+        except Exception as e:
+            if self.weather_ok is not False:
+                self.st.event("system", f"Couldn't read the weather forecast: {e}")
+            self.weather_ok = False
+            return
+        self.weather_ok = True
+        hours = float(wc.get("show_hours", 5))
+        rain_pct = float(wc.get("rain_chance", 50))
+        cold = float(wc.get("freeze_below", 32 if "F" in unit else 0))
+        windy = float(wc.get("wind_above", 25 if "mph" in wunit else 40))
+
+        def ts(f):
+            try:
+                return dt.datetime.fromisoformat(str(f.get("datetime")).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                return 0
+        window = [f for f in fc if sunset - 1800 <= ts(f) <= sunset + hours * 3600]
+        issues = []
+        def span(fs):
+            a = dt.datetime.fromtimestamp(ts(fs[0])).strftime("%-I %p")
+            b = dt.datetime.fromtimestamp(ts(fs[-1]) + 3600).strftime("%-I %p")
+            return f"{a}–{b}"
+        wet = [f for f in window if (f.get("precipitation_probability") or 0) >= rain_pct or norm(f.get("condition")) in self.RAINY]
+        if wet:
+            pk = max((f.get("precipitation_probability") or 0) for f in wet)
+            kind = "snow" if any("snow" in norm(f.get("condition")) for f in wet) else "rain"
+            issues.append(f"{kind} likely {span(wet)}" + (f" ({int(pk)}%)" if pk else ""))
+        gust = [f for f in window if max(f.get("wind_gust_speed") or 0, f.get("wind_speed") or 0) >= windy]
+        if gust:
+            g = max(max(f.get("wind_gust_speed") or 0, f.get("wind_speed") or 0) for f in gust)
+            issues.append(f"wind up to {int(g)} {wunit} {span(gust)}")
+        freeze = [f for f in window if f.get("temperature") is not None and f["temperature"] <= cold]
+        if freeze:
+            lo = min(f["temperature"] for f in freeze)
+            issues.append(f"down to {lo:g}{unit}")
+        first = window[0] if window else (fc[0] if fc else {})
+        summary = ""
+        if first:
+            summary = (f"{first.get('temperature', '?')}{unit}, {str(first.get('condition', '')).replace('-', ' ')}"
+                       + (f", wind {int(first.get('wind_speed') or 0)} {wunit}" if first.get("wind_speed") is not None else ""))
+        self.st.weather = {"entity": entity, "summary": summary, "issues": issues, "sunset": sunset,
+                           "hours": [{"t": ts(f), "temp": f.get("temperature"), "rain": f.get("precipitation_probability"),
+                                      "wind": f.get("wind_speed"), "cond": f.get("condition")} for f in window],
+                           "unit": unit, "wind_unit": wunit, "updated": t}
+        # one heads-up per show day, a while before sunset
+        warn_at = sunset - float(wc.get("warn_minutes_before_sunset", 90)) * 60
+        if issues and t >= warn_at and t <= sunset + hours * 3600 and self.done.get("weather") != self.show_day():
+            self.mark_done("weather")
+            msg = "Weather tonight: " + "; ".join(issues) + "."
+            self.st.event("weather", msg)
+            self.actions.notify(msg, "Weather alert", "high")
+
     def poll_devices(self):
         self.poll_sun()
         for d in self.cfg.get("devices", []):
@@ -1163,6 +1276,7 @@ class Monitor:
             del self.st.nights[int(self.night_cfg.get("keep_nights", 400)):]
             data = copy.deepcopy(self.st.nights)
         self.st.week = self.compute_week()
+        self.st.season = self.compute_season()
         if self.history_path and not self.demo:
             try:
                 tmp = self.history_path + ".tmp"
@@ -1210,13 +1324,15 @@ class Monitor:
         with self.st.lock:
             ns = [n for n in self.st.nights if start <= n.get("day", "") <= end and n.get("day") != today]
             rt = copy.deepcopy(self.st.rf_today) if self.st.rf_today and self.st.rf_today.get("day") == today else None
-        songs, per_night, mode = {}, [], None
+        songs, per_night, mode, hours = {}, [], None, {}
         for n in sorted(ns, key=lambda n: n["day"]):
             rf = n.get("rf") or {}
             kept = {k: v for k, v in (rf.get("songs") or {}).items() if not self.rf_excluded(k)}
             for k, v in kept.items():
                 songs[k] = songs.get(k, 0) + v
             mode = rf.get("mode") or mode
+            for h, v in (rf.get("hours") or {}).items():
+                hours[h] = hours.get(h, 0) + v
             if n.get("lines"):
                 per_night.append({"day": n["day"], "picks": sum(kept.values())})
         if rt and start <= today <= end:
@@ -1224,10 +1340,46 @@ class Monitor:
             for k, v in kept.items():
                 songs[k] = songs.get(k, 0) + v
             mode = rt.get("mode") or mode
+            for h, v in (rt.get("hours") or {}).items():
+                hours[h] = hours.get(h, 0) + v
             per_night.append({"day": today, "picks": sum(kept.values()), "live": True})
         return {"from": start, "to": end, "picks": sum(songs.values()), "shows": len(per_night),
-                "mode": mode, "songs": sorted(([k, v] for k, v in songs.items()), key=lambda kv: -kv[1]),
+                "mode": mode, "hours": hours, "songs": sorted(([k, v] for k, v in songs.items()), key=lambda kv: -kv[1]),
                 "nights": per_night}
+
+    def compute_season(self):
+        """Whole-season roll-up (Nov 1 to Jan 31) from the saved nights."""
+        today = dt.date.fromisoformat(self.show_day())
+        y = today.year if today.month >= 8 else today.year - 1
+        start, end = dt.date(y, 11, 1).isoformat(), dt.date(y + 1, 1, 31).isoformat()
+        with self.st.lock:
+            ns = [n for n in self.st.nights if n.get("lines") and start <= n.get("day", "") <= end]
+        songs = {}
+        for n in ns:
+            for k, v in ((n.get("rf") or {}).get("songs") or {}).items():
+                if not self.rf_excluded(k):
+                    songs[k] = songs.get(k, 0) + v
+        mins = sum(int((n.get("end", 0) - n.get("start", 0)) / 60) for n in ns if n.get("start"))
+        rel = []
+        for c in self.cfg.get("controllers", []):
+            nm = c["name"]
+            bad = sum(1 for n in ns if nm in (n.get("drops") or []))
+            drops = sum((n.get("drops") or []).count(nm) for n in ns)
+            rel.append({"name": nm, "nights_ok": len(ns) - bad, "drops": drops,
+                        "pct": round(100 * (len(ns) - bad) / len(ns)) if ns else 100})
+        rel.sort(key=lambda r: (-r["pct"], r["drops"], r["name"]))
+        def picks(n):
+            return sum(v for k, v in ((n.get("rf") or {}).get("songs") or {}).items() if not self.rf_excluded(k))
+        busiest = max(ns, key=picks, default=None)
+        return {
+            "season": str(y), "from": start, "to": end, "shows": len(ns),
+            "first": min((n["day"] for n in ns), default=None), "last": max((n["day"] for n in ns), default=None),
+            "hours": round(mins / 60, 1), "songs": sum(n.get("songs") or 0 for n in ns),
+            "picks": sum(songs.values()), "clean": sum(1 for n in ns if n.get("clean")),
+            "top_songs": [[k, v] for k, v in sorted(songs.items(), key=lambda kv: -kv[1])[:10]],
+            "reliability": rel,
+            "busiest": {"day": busiest["day"], "picks": picks(busiest)} if busiest else None,
+        }
 
     def week_text(self, w):
         fmt = lambda d: dt.date.fromisoformat(d).strftime("%b %-d")
@@ -1376,6 +1528,8 @@ class Monitor:
                 return
             rf["picks"] += 1
             rf["songs"][name] = rf["songs"].get(name, 0) + 1
+            hr = dt.datetime.fromtimestamp(now()).strftime("%H")
+            rf.setdefault("hours", {})[hr] = rf.get("hours", {}).get(hr, 0) + 1
             self.count_rf_today(name, rf["mode"])
         rf["last"] = key
 
@@ -1393,6 +1547,8 @@ class Monitor:
                 rt = self.st.rf_today = {"day": day, "picks": 0, "songs": {}, "recent": [], "mode": mode}
             rt["picks"] += 1
             rt["songs"][song] = rt["songs"].get(song, 0) + 1
+            hr = dt.datetime.fromtimestamp(now()).strftime("%H")
+            rt.setdefault("hours", {})[hr] = rt.get("hours", {}).get(hr, 0) + 1
             rt["mode"] = mode or rt.get("mode")
             rt["recent"] = ([{"t": now(), "song": song}] + rt["recent"])[:10]
             top = max(rt["songs"].items(), key=lambda kv: kv[1])
@@ -1501,6 +1657,9 @@ class Monitor:
                 problems.append(f"{gn} {gs}")
             else:
                 gtxt = " Garage closed."
+        w = self.st.weather or {}
+        if w.get("issues"):
+            problems.append("Weather: " + "; ".join(w["issues"]))
         if problems:
             self.st.event("check", "Pre-show check found problems: " + ", ".join(problems))
             self.actions.notify("Pre-show check: " + "; ".join(problems), "Pre-show check", "high")
@@ -1513,7 +1672,7 @@ class Monitor:
             if self.night_cfg.get("pre_show_notify_if_ok", True):
                 self.actions.notify("Pre-show check passed: " + ok_text, "Pre-show check")
 
-    def serial_problem(self, chk, host):
+    def serial_problem(self, chk, host, info=None):
         """Ask FPP on a controller whether its USB serial adapter is there and the plugin uses it.
         Returns a problem description, or "" if all is well."""
         want = chk.get("device", "ttyUSB0")
@@ -1522,7 +1681,10 @@ class Monitor:
         names = [d.get("device") if isinstance(d, dict) else str(d) for d in (devs.get("devices") or [])] \
             if isinstance(devs, dict) else []
         names = [str(n).replace("/dev/", "") for n in names if n]
+        info = info if info is not None else {}
+        info.update(kind=None, plugin=None, base=base, want=want)
         if want not in names:
+            info["kind"] = "usb_missing"
             return (f"USB serial adapter not detected ({want} missing"
                     + (f"; only {', '.join(names)}" if names else "") + ")")
         plugin = chk.get("plugin")
@@ -1534,7 +1696,9 @@ class Monitor:
             setting = chk.get("setting", "DEVICE")
             r = http_json(f"{base}/api/plugin/{urllib.parse.quote(plugin)}/settings/{setting}", timeout=5)
             val = str((r or {}).get(setting, "")).replace("/dev/", "") if isinstance(r, dict) else ""
+            info["plugin"], info["setting"] = plugin, setting
             if val and val != want:
+                info["kind"] = "wrong_setting"
                 return f"Projector plugin is set to {val} instead of {want}"
         return ""
 
@@ -1562,8 +1726,9 @@ class Monitor:
                 continue
             s["last_check"] = t
             s["busy"] = True
+            info = {}
             try:
-                problem = self.serial_problem(chk, ctrl.get("host"))
+                problem = self.serial_problem(chk, ctrl.get("host"), info)
             except Exception as e:
                 self.st.event("system", f"{name}: couldn't read serial setup ({e})")
                 continue
@@ -1580,6 +1745,38 @@ class Monitor:
                 self.st.event("controller", f"{name}: serial adapter OK again")
                 self.actions.notify(f"{name}: projector serial connection is OK again.", "Projector serial OK")
             s["problem"] = problem
+            if problem:
+                self.serial_autofix(name, chk, s, info)
+
+    def serial_autofix(self, name, chk, s, info):
+        """While the show is playing, try to fix the projector's serial port by itself:
+        point the plugin back at ttyUSB0 if the adapter is there, or reboot the Pi if it isn't.
+        Never after the show, at most twice a night, and 10 minutes apart."""
+        if not chk.get("autofix", True) or not self.show_running():
+            return
+        day, t = self.show_day(), now()
+        if s.get("fix_day") != day:
+            s["fix_day"], s["fixes"], s["last_fix"] = day, 0, 0
+        if s["fixes"] >= int(chk.get("max_fixes_per_night", 2)) or t - s["last_fix"] < 600:
+            return
+        s["fixes"] += 1
+        s["last_fix"] = t
+        try:
+            if info.get("kind") == "wrong_setting" and info.get("plugin"):
+                http_json(f"{info['base']}/api/plugin/{urllib.parse.quote(info['plugin'])}/settings/{info['setting']}",
+                          method="PUT", body=info["want"], timeout=6)
+                http_json(f"{info['base']}/api/system/fppd/restart", timeout=10)
+                self.st.event("power", f"{name}: set the projector plugin back to {info['want']} and restarted FPP")
+                self.actions.notify(f"{name}: the projector plugin had switched ports, so I set it back to "
+                                    f"{info['want']} and restarted FPP. I'll check again in a minute.", "Projector auto-fix")
+                s["last_check"] = t - float(chk.get("recheck_minutes", 10)) * 60 + 60   # re-check in ~1 minute
+            elif info.get("kind") == "usb_missing":
+                if self.soft_reboot(name):
+                    self.st.event("power", f"{name}: USB adapter missing, rebooting the Pi so it finds it again")
+                    self.actions.notify(f"{name}: the projector's USB adapter wasn't detected, so I'm rebooting that Pi. "
+                                        f"I'll tell you if it comes back right.", "Projector auto-fix")
+        except Exception as e:
+            self.st.event("error", f"{name}: projector auto-fix failed ({e})")
 
     def post_show_check(self):
         """After the show: every controller should be off, and the porch and driveway lights on.
@@ -1680,13 +1877,14 @@ class Monitor:
         self.record_night(day=self.show_day(start), start=start, end=end, playlist=n.get("playlist", ""), songs=n.get("songs", 0),
                           duration=dur, clean=clean, lines=lines,
                           drops=drops, reboots=reboots, cycles=cycles,
-                          rf=({"picks": rfp["picks"], "songs": rfp["songs"], "mode": rfp.get("mode")} if rfp is not None else None),
+                          rf=({"picks": rfp["picks"], "songs": rfp["songs"], "mode": rfp.get("mode"),
+                               "hours": rfp.get("hours", {})} if rfp is not None else None),
                           timeline=sorted(timeline, key=lambda e: e["t"])[-200:])
         self.st.event("show", "Nightly summary: " + msg)
         self.actions.notify(msg, "Tonight's show")
 
     def tick(self):
-        jobs = [self.poll_fpp, self.poll_controllers, self.poll_devices]
+        jobs = [self.poll_fpp, self.poll_controllers, self.poll_devices, self.poll_weather]
         first_run = not self.st.updated
         if first_run:
             self.match_plugs(force=True)

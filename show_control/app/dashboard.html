@@ -258,6 +258,36 @@
 .rfp .ph{align-items:center}
 .ph h2.rftitle{display:flex;align-items:center;gap:10px;font-size:17px;letter-spacing:.01em;text-transform:none;color:var(--text);font-weight:800}
 .rflogo{width:52px;height:52px;margin:-10px -6px -10px -12px;filter:drop-shadow(0 0 8px rgba(255,80,80,.4))}
+.wxsub{font-size:11.5px;color:var(--dim);margin-top:4px;line-height:1.3}
+.rfhours{margin-top:18px;padding-top:14px;border-top:1px solid rgba(255,255,255,.06)}
+.rfhk{font-size:12px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em;margin-bottom:10px}
+.rfhrow{display:flex;align-items:flex-end;gap:6px;height:120px}
+.rfhcol{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;min-width:0}
+.rfhbar{width:100%;max-width:38px;height:0;border-radius:6px 6px 2px 2px;background:linear-gradient(180deg,rgba(255,138,76,.75),rgba(255,77,141,.35));transition:height .7s cubic-bezier(.2,.8,.2,1)}
+.rfhcol.peak .rfhbar{background:linear-gradient(180deg,#ffb04c,#ff4d8d);box-shadow:0 0 16px rgba(255,120,90,.45)}
+.rfhn{font-size:11px;color:var(--dim);margin-bottom:4px;font-variant-numeric:tabular-nums}
+.rfhcol.peak .rfhn{color:#ffd08a;font-weight:600}
+.rfhl{font-size:11px;color:var(--dim);margin-top:6px}
+.sntiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-bottom:18px}
+.sntile{background:linear-gradient(160deg,rgba(124,92,255,.16),rgba(255,255,255,.03));border:1px solid rgba(255,255,255,.07);border-radius:14px;padding:14px}
+.snv{font-size:26px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.snk{font-size:12px;color:var(--dim);margin-top:2px}
+.sncols{display:grid;grid-template-columns:1.3fr 1fr;gap:22px}
+@media (max-width:760px){.sncols{grid-template-columns:1fr}}
+.snh{font-size:12px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em;margin-bottom:10px}
+.snrow{display:grid;grid-template-columns:minmax(0,1.4fr) 1fr 34px;align-items:center;gap:10px;margin-bottom:8px;font-size:13.5px}
+.snname{display:flex;gap:8px;align-items:center;min-width:0}.snname span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sntrack{height:8px;border-radius:6px;background:rgba(255,255,255,.06);overflow:hidden}
+.snbar{height:100%;width:0;border-radius:6px;background:linear-gradient(90deg,#7c5cff,#38bdf8);transition:width .8s cubic-bezier(.2,.8,.2,1)}
+.snrow.top .snbar{background:linear-gradient(90deg,#ffb04c,#ff4d8d)}
+.sncount{text-align:right;font-variant-numeric:tabular-nums;color:var(--dim)}
+.snfoot{font-size:12.5px;color:var(--dim);margin-top:10px}
+.snrel{display:flex;align-items:center;gap:12px;margin-bottom:10px}
+.snring{--p:100;--c:#34d399;width:44px;height:44px;border-radius:50%;flex:none;display:grid;place-items:center;background:conic-gradient(var(--c) calc(var(--p)*1%),rgba(255,255,255,.08) 0);position:relative}
+.snring::before{content:"";position:absolute;inset:5px;border-radius:50%;background:#12152b}
+.snring span{position:relative;font-size:11px;font-weight:600}
+.snring.warn{--c:#fbbf24}.snring.bad{--c:#f87171}
+.snrname{font-size:14px;font-weight:600}.snrsub{font-size:12px;color:var(--dim)}
 </style>
 </head>
 <body>
@@ -299,6 +329,7 @@
       <div class="rflast" id="rflast"></div>
     </div>
     <div class="rfbars" id="rfbars"></div>
+    <div class="rfhours" id="rfhours"></div>
   </section>
 
   <div class="cols">
@@ -320,6 +351,11 @@
   <section class="panel" id="nightpanel" hidden>
     <div class="ph"><h2>Show nights</h2><select id="nightpick" aria-label="Pick a night"></select></div>
     <div id="nightbody"></div>
+  </section>
+
+  <section class="panel seasonp" id="seasonpanel" hidden>
+    <div class="ph"><h2>Season recap</h2><span class="meta" id="seasonmeta"></span></div>
+    <div id="seasonbody"></div>
   </section>
 
   <details class="panel" id="rulesbox">
@@ -468,6 +504,13 @@ function render(d) {
   const temps = Object.entries(f.sensors || {}).filter(([k]) => /temp/i.test(k) || low((f.sensor_types || {})[k]).startsWith("temp"))
     .map(([, v]) => parseFloat(v)).filter((n) => !isNaN(n));
   if (temps.length) { const hi = Math.max(...temps); st.append(stat("Hottest temp", hi.toFixed(1) + "°C", null, hi > 70 ? "warnv" : "")); }
+  const wx = d.weather;
+  if (wx && wx.summary) {
+    const t = stat(wx.issues && wx.issues.length ? "⚠ Showtime weather" : "Showtime weather", wx.summary.split(",")[0], null, wx.issues && wx.issues.length ? "warnv" : "good");
+    t.title = wx.summary + (wx.issues && wx.issues.length ? "\n" + wx.issues.join("\n") : "");
+    t.append(el("div", "wxsub", wx.issues && wx.issues.length ? wx.issues.join(" · ") : wx.summary.split(",").slice(1).join(",").trim()));
+    st.append(t);
+  }
 
 
   // devices
@@ -773,6 +816,7 @@ function renderRF(d) {
     last.append(el("div", "rfk", "Per show"), el("div", "rfsong", (src.picks / src.shows).toFixed(1)),
       el("div", "rfk2", `${src.shows} show${src.shows === 1 ? "" : "s"} · busiest ${fmt(best.day)} (${best.picks})`));
   }
+  renderHours(rfView === "today" ? rt.hours : src.hours, rfView === "today");
   const box = $("rfbars"); box.replaceChildren();
   if (d.rf_error && rfView === "today") box.append(el("div", "rferr", "⚠ " + d.rf_error));
   if (!rows.length) {
@@ -792,6 +836,68 @@ function renderRF(d) {
     requestAnimationFrame(() => { bar.style.width = Math.max(4, (100 * n) / max) + "%"; });
   });
   if (rows.length > 12) box.append(el("div", "rfmore", `+ ${rows.length - 12} more songs`));
+}
+function renderHours(hours, today) {
+  const box = $("rfhours"); box.replaceChildren();
+  const ent = Object.entries(hours || {}).filter(([, v]) => v > 0);
+  if (!ent.length) return;
+  // show night runs past midnight: afternoon/evening hours first, then early morning
+  const order = (h) => (parseInt(h) + 12) % 24;
+  const hs = ent.map(([h]) => parseInt(h));
+  let lo = Math.min(...hs.map((h) => (h + 12) % 24)), hi = Math.max(...hs.map((h) => (h + 12) % 24));
+  const all = [];
+  for (let k = lo; k <= hi; k++) { const h = String((k + 12) % 24).padStart(2, "0"); all.push([h, (hours || {})[h] || 0]); }
+  const max = Math.max(...all.map(([, v]) => v));
+  const peak = all.find(([, v]) => v === max)[0];
+  const lab = (h) => { const n = parseInt(h); return (n % 12 || 12) + (n < 12 ? "a" : "p"); };
+  box.append(el("div", "rfhk", `Requests by time of night · busiest ${lab(peak)}–${lab(String((parseInt(peak) + 1) % 24))}`));
+  const row = el("div", "rfhrow");
+  all.forEach(([h, v]) => {
+    const c = el("div", "rfhcol" + (h === peak ? " peak" : ""));
+    const b = el("div", "rfhbar"); const n = el("div", "rfhn", v ? String(v) : "");
+    c.append(n, b, el("div", "rfhl", lab(h)));
+    row.append(c);
+    requestAnimationFrame(() => { b.style.height = Math.max(v ? 6 : 2, (100 * v) / max) + "%"; });
+  });
+  box.append(row);
+}
+function renderSeason(s) {
+  const p = $("seasonpanel");
+  if (!s || !s.shows) { p.hidden = true; return; }
+  p.hidden = false;
+  const fmt = (x) => new Date(x + "T12:00:00").toLocaleDateString([], { month: "short", day: "numeric" });
+  $("seasonmeta").textContent = `${s.season}–${String(+s.season + 1).slice(2)} season · ${fmt(s.first)} to ${fmt(s.last)}`;
+  const b = $("seasonbody"); b.replaceChildren();
+  const tiles = el("div", "sntiles");
+  [["Shows", s.shows], ["Hours on air", s.hours], ["Songs played", s.songs.toLocaleString()],
+   ["Viewer requests", s.picks.toLocaleString()], ["Clean nights", `${s.clean}/${s.shows}`]].forEach(([k, v]) => {
+    const t = el("div", "sntile"); t.append(el("div", "snv", String(v)), el("div", "snk", k)); tiles.append(t);
+  });
+  b.append(tiles);
+  const cols = el("div", "sncols");
+  const top = el("div", "sncol"); top.append(el("div", "snh", "Top songs of the season"));
+  if (s.top_songs.length) {
+    const max = s.top_songs[0][1];
+    s.top_songs.forEach(([song, n], i) => {
+      const r = el("div", "snrow" + (i === 0 ? " top" : ""));
+      const nm = el("div", "snname"); nm.append(el("span", "rfrank", String(i + 1)), el("span", null, song));
+      const tr = el("div", "sntrack"); const bar = el("div", "snbar"); tr.append(bar);
+      r.append(nm, tr, el("div", "sncount", String(n))); top.append(r);
+      requestAnimationFrame(() => { bar.style.width = Math.max(4, (100 * n) / max) + "%"; });
+    });
+  } else top.append(el("div", "empty", "No requests saved yet."));
+  if (s.busiest && s.busiest.picks) top.append(el("div", "snfoot", `Busiest night: ${fmt(s.busiest.day)} with ${s.busiest.picks} requests`));
+  const rel = el("div", "sncol"); rel.append(el("div", "snh", "Controller reliability"));
+  s.reliability.forEach((c) => {
+    const r = el("div", "snrel");
+    const cls = c.pct >= 95 ? "good" : c.pct >= 80 ? "warn" : "bad";
+    const ring = el("div", "snring " + cls); ring.style.setProperty("--p", c.pct);
+    ring.append(el("span", null, c.pct + "%"));
+    const info = el("div", "snrinfo"); info.append(el("div", "snrname", c.name),
+      el("div", "snrsub", c.drops ? `${c.drops} drop${c.drops === 1 ? "" : "s"} · ${c.nights_ok}/${s.shows} nights clean` : `No drops · ${s.shows}/${s.shows} nights`));
+    r.append(ring, info); rel.append(r);
+  });
+  cols.append(top, rel); b.append(cols);
 }
 function animateNumber(node, to) {
   const from = parseInt(node.textContent) || 0;
@@ -830,10 +936,13 @@ function showNight() {
   if (n.pre) grid.append(checkBlock("Pre-show check", n.pre));
   if (n.post) grid.append(checkBlock("Post-show check", n.post));
   if (grid.children.length) box.append(grid);
-  if (n.rf && n.rf.picks) {
-    const top = Object.entries(n.rf.songs || {}).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const exl = (window.rfExclude || []).map((x) => x.toLowerCase().trim());
+  const kept = n.rf ? Object.entries(n.rf.songs || {}).filter(([k]) => !exl.includes(k.toLowerCase().trim())) : [];
+  const keptN = kept.reduce((a, [, v]) => a + v, 0);
+  if (n.rf && keptN) {
+    const top = kept.sort((a, b) => b[1] - a[1]).slice(0, 5);
     const r = el("div", "nrf");
-    r.append(el("div", "nct", `🎄 ${n.rf.picks} ${n.rf.mode === "voting" ? "vote winners" : "viewer requests"}`));
+    r.append(el("div", "nct", `🎄 ${keptN} ${n.rf.mode === "voting" ? "vote winners" : "viewer requests"}`));
     for (const [k, v] of top) { const row = el("div", "nrr"); row.append(el("span", null, k), el("span", "nrc", "×" + v)); r.append(row); }
     box.append(r);
   }
@@ -857,7 +966,7 @@ async function refresh() {
     const r = await fetch("api/status" + location.search, { cache: "no-store" });
     const data = await r.json();
     lastWeek = data.week || null;
-    render(data); renderRF(data); renderCams(data.cameras || []); renderNights(data.nights || []); lastOk = Date.now();
+    render(data); renderRF(data); renderCams(data.cameras || []); window.rfExclude = data.rf_exclude || []; renderNights(data.nights || []); renderSeason(data.season); lastOk = Date.now();
   } catch (e) {
     $("updated").replaceChildren(el("span", "stale", "Can't reach Show Control"));
   }
