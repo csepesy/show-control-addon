@@ -1,5 +1,5 @@
 name: Show Control
-version: "1.31.0"
+version: "1.32.0"
 slug: show_control
 description: Automations and a status dashboard for your FPP light show
 arch:
