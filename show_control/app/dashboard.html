@@ -619,7 +619,7 @@ function render(d) {
     const box = el("div", "ctrl" + (c.online ? "" : " down"));
     const n = el("div", "n"); n.append(el("span", "dot " + (c.online ? "on" : "off")), el("span", null, name));
     box.append(n, el("div", "m", [c.host, c.model].filter(Boolean).join(" · ")),
-      el("div", "s", c.online ? "Online · " + ago(c.since) : (c.health === "unresponsive" ? "FPP not responding · " : "Offline since ") + clock(c.since)));
+      el("div", "s", c.online ? "Online · " + ago(c.since) : c.expected_restart ? "Scheduled restart · " + ago(c.since) : (c.health === "unresponsive" ? "FPP not responding · " : "Offline since ") + clock(c.since)));
     if (c.online && c.serial_problem) { box.classList.add("warn"); box.append(el("div", "sp", "⚠ " + c.serial_problem)); }
     const tools = el("div", "tools");
     if (c.fpp) {

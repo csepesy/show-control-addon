@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.35"
+VERSION = "1.36"
 
 
 # --------------------------------------------------------------------------
@@ -410,7 +410,7 @@ def check(cond, st, ctx):
             c = st.controllers.get(n)
             if c is None:
                 continue
-            is_on = c.get("online")
+            is_on = c.get("online") or c.get("expected_restart")
             if (want == "online" and is_on) or (want == "offline" and not is_on):
                 hits.append(n)
         if norm(name) == "all":
@@ -1610,6 +1610,17 @@ class Monitor:
         self.done["night"] = ({k: v for k, v in n.items() if k != "idle_since"} if n else None)
         self.save_state()
 
+    def restart_names(self):
+        return set(self.night_cfg.get("expected_restarts", ["FPP Projector"]))
+
+    def expected_restart(self, name):
+        """Some controllers reboot on purpose at the start of the show (the projector Pi restarts
+        so the projector sees the HDMI output). Don't flag or 'fix' that during the first minutes."""
+        n = self.night
+        if name not in self.restart_names() or not n:
+            return False
+        return now() - n["start"] < float(self.night_cfg.get("expected_restart_minutes", 15)) * 60
+
     def update_show_hours(self):
         """Show hours = sunset until tonight's show ends (not the early morning)."""
         day = self.show_day()
@@ -1626,6 +1637,18 @@ class Monitor:
             self.update_show_hours()
         except Exception:
             pass
+        with self.st.lock:
+            for nm, c in self.st.controllers.items():
+                c["expected_restart"] = self.expected_restart(nm)
+        nn = self.night
+        if nn and not nn.get("restart_checked") and t - nn["start"] >= float(nc.get("expected_restart_minutes", 15)) * 60:
+            nn["restart_checked"] = True
+            for nm in self.restart_names():
+                c = self.st.controllers.get(nm)
+                if c is not None and not c.get("online"):
+                    self.st.event("controller", f"{nm} didn't come back after its scheduled restart")
+                    self.actions.notify(f"{nm} didn't come back after its scheduled restart at the start of the show.",
+                                        f"{nm} still down", "high")
         playing = f.get("online") and f.get("status") == "playing"
         # Only the real show counts: a single test sequence or another playlist doesn't start a show night
         show_lists = [norm(x) for x in (nc.get("playlists") or self.cfg.get("quick_playlists") or [])]
@@ -1854,12 +1877,12 @@ class Monitor:
         with self.st.lock:
             ctrls = dict(self.st.controllers)
             devs = dict(self.st.devices)
-        down = [nm for nm, c in ctrls.items() if not c.get("online")]
+        down = [nm for nm, c in ctrls.items() if not c.get("online") and not self.expected_restart(nm)]
         for nm in down:
             h = ctrls[nm].get("health")
             problems.append(f"{nm} {'FPP not responding' if h == 'unresponsive' else 'offline'}")
         for nm, c in ctrls.items():
-            if c.get("online") and c.get("serial_problem"):
+            if c.get("online") and c.get("serial_problem") and not self.expected_restart(nm):
                 problems.append(f"{nm}: {c['serial_problem']}")
         gear = {nm: d for nm, d in devs.items() if d.get("group") == "Show gear" and d.get("state") != "not found"}
         for nm, d in gear.items():
@@ -1977,7 +2000,7 @@ class Monitor:
         """While the show is playing, try to fix the projector's serial port by itself:
         point the plugin back at ttyUSB0 if the adapter is there, or reboot the Pi if it isn't.
         Never after the show, at most twice a night, and 10 minutes apart."""
-        if not chk.get("autofix", True) or not self.show_running():
+        if not chk.get("autofix", True) or not self.show_running() or self.expected_restart(name):
             return
         day, t = self.show_day(), now()
         if s.get("fix_day") != day:
@@ -2053,6 +2076,9 @@ class Monitor:
 
         drops = [e["text"].split(" went OFFLINE")[0].split(" is on the network")[0] for e in evs
                  if e["kind"] == "controller" and ("went OFFLINE" in e["text"] or "stopped responding" in e["text"])]
+        grace = float(self.night_cfg.get("expected_restart_minutes", 15)) * 60
+        drops = [x for x, e in zip(drops, [e for e in evs if e["kind"] == "controller" and ("went OFFLINE" in e["text"] or "stopped responding" in e["text"])])
+                 if not (x in self.restart_names() and e["t"] - start < grace)]
         reboots = [e["text"][len("Asked "):].split(" to reboot")[0] for e in evs
                    if e["kind"] == "power" and e["text"].startswith("Asked ")]
         cycles = [e["text"][len("Power-cycling "):].split(" (")[0] for e in evs
