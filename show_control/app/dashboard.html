@@ -192,6 +192,9 @@
 .cam.liveonly{cursor:pointer}
 .cam .ph{aspect-ratio:16/9;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;background:linear-gradient(135deg,rgba(80,110,200,.18),rgba(20,24,40,.6));font-weight:600;font-size:14px}
 .cam .ph .phi{font-size:28px}.cam .ph .phs{font-weight:400;font-size:12px;opacity:.7}
+.showcd.end{margin-top:10px;font-size:13px;color:var(--dim);text-align:right}
+.showcd.end b{color:#e9d5ff;font-variant-numeric:tabular-nums;font-size:15px}
+.showcd.start .big{font-variant-numeric:tabular-nums;color:#a7f3d0}
 .askbox{max-width:360px;padding:22px}
 .linkbox{max-width:440px;width:calc(100vw - 32px);padding:20px}
 .linksub{font-size:12.5px;color:var(--dim);margin:4px 0 12px;word-break:break-all}
@@ -496,6 +499,17 @@ function stat(label, value, total, cls) {
   return s;
 }
 
+let showT = null;
+function fmtLeft(sec) {
+  sec = Math.max(0, Math.round(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
+}
+function tickShow() {
+  const v = document.querySelector("#countdown .scv");
+  if (v && showT) v.textContent = fmtLeft(showT.ts - Date.now() / 1000);
+}
+setInterval(tickShow, 1000);
 function render(d) {
   lastData = d;
   const sum = d.summary, f = d.fpp;
@@ -524,7 +538,18 @@ function render(d) {
   }
   if (f.volume != null) { const c = el("span", "chip", "Volume"); c.append(el("b", null, f.volume + "%")); ch.append(c); }
   const cd = $("countdown"); cd.replaceChildren();
+  showT = null;
   if (playing && f.time_remaining) cd.append(el("div", "big", f.time_remaining), el("div", "lbl", "left in song"));
+  if (playing && f.scheduled_end_ts) {
+    showT = { ts: f.scheduled_end_ts, end: true };
+    const b = el("div", "showcd end"); b.append(el("span", "scl", "Show ends in "), el("b", "scv"), el("span", "sct", " · " + clock(f.scheduled_end_ts)));
+    cd.append(b);
+  } else if (!playing && f.online && f.next_start_ts && f.next_start_ts * 1000 > Date.now()) {
+    showT = { ts: f.next_start_ts, end: false };
+    const b = el("div", "showcd start"); b.append(el("div", "big scv"), el("div", "lbl", "until the show starts · " + clock(f.next_start_ts)));
+    cd.append(b);
+  }
+  tickShow();
   const ac = $("actions"); ac.replaceChildren();
   for (const p of (d.quick_playlists || [])) {
     if (playing && low(f.playlist) === low(p)) continue;

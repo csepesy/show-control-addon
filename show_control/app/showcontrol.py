@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.32"
+VERSION = "1.33"
 
 
 # --------------------------------------------------------------------------
@@ -210,6 +210,9 @@ class FPPSource:
                 sensors[label] = s.get("value")
                 sensor_types[label] = s.get("valueType", "")
         nxt = st.get("next_playlist") or {}
+        sch = st.get("scheduler") or {}
+        snp = sch.get("nextPlaylist") or {}
+        scp = sch.get("currentPlaylist") or {}
         return {
             "online": True,
             "status": norm(st.get("status_name") or "unknown"),
@@ -224,6 +227,9 @@ class FPPSource:
             "mode": st.get("mode_name", ""),
             "next_playlist": nxt.get("playlist", "") if isinstance(nxt, dict) else "",
             "next_start": nxt.get("start_time", "") if isinstance(nxt, dict) else "",
+            "next_start_ts": _num(snp.get("scheduledStartTime")) or None,
+            "scheduled_end_ts": _num(scp.get("scheduledEndTime")) or None,
+            "scheduled_end_str": scp.get("scheduledEndTimeStr", "") or "",
             "volume": st.get("volume"),
         }
 
@@ -2228,7 +2234,8 @@ class Demo:
                 "sensor_types": {"Temp 1": "Temperature", "Temp 2": "Temperature",
                                  "V1": "Voltage", "V2": "Voltage", "CPU": "Temperature"},
                 "mode": "player",
-                "next_playlist": "Main Show", "next_start": "Tomorrow @ 17:00", "volume": 70}
+                "next_playlist": "Main Show", "next_start": "Tomorrow @ 17:00", "volume": 70,
+                "next_start_ts": now() + 3720, "scheduled_end_ts": now() + 11400}
 
     def controller(self, name):
         ok = self.ctrl.get(name, True)
@@ -2561,6 +2568,8 @@ def widget_feed(snap, cfg):
                      and (f["seconds_played"] + f["seconds_remaining"]) > 0 else None),
         "seconds_remaining": f.get("seconds_remaining"),
         "next_playlist": f.get("next_playlist", ""),
+        "next_start_ts": f.get("next_start_ts"),
+        "scheduled_end_ts": f.get("scheduled_end_ts") if f.get("status") == "playing" else None,
         "next_start": f.get("next_start", ""),
         "ctrls": [{"name": n, "up": bool(c.get("online")),
                    "warn": bool(c.get("online") and (c.get("serial_problem") or c.get("health") == "unresponsive"))}
