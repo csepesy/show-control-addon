@@ -193,6 +193,17 @@
 .cam .ph{aspect-ratio:16/9;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;background:linear-gradient(135deg,rgba(80,110,200,.18),rgba(20,24,40,.6));font-weight:600;font-size:14px}
 .cam .ph .phi{font-size:28px}.cam .ph .phs{font-weight:400;font-size:12px;opacity:.7}
 .askbox{max-width:360px;padding:22px}
+.linkbox{max-width:440px;width:calc(100vw - 32px);padding:20px}
+.linksub{font-size:12.5px;color:var(--dim);margin:4px 0 12px;word-break:break-all}
+#linksearch{width:100%;box-sizing:border-box;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);color:inherit;border-radius:10px;padding:9px 12px;font:inherit;margin-bottom:10px}
+.linklist{max-height:50vh;overflow-y:auto;display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
+.linkrow{display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07);border-radius:10px;padding:9px 12px;color:inherit;font:inherit;cursor:pointer}
+.linkrow:hover{background:rgba(124,92,255,.14)}.linkrow.cur{border-color:#7c5cff;background:rgba(124,92,255,.18)}
+.lnm{font-size:14px;font-weight:600}.lid{font-size:11.5px;color:var(--dim);margin-top:2px;word-break:break-all}
+.lst{font-size:11px;border-radius:999px;padding:2px 8px;text-transform:uppercase;letter-spacing:.04em;flex:none}
+.lst.on{background:rgba(52,211,153,.15);color:#6ee7b7}.lst.off{background:rgba(255,255,255,.07);color:var(--dim)}.lst.na{background:rgba(248,113,113,.14);color:#fca5a5}
+.linkbtn{margin-left:auto;flex:none;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);color:var(--dim);border-radius:8px;padding:4px 9px;font:inherit;font-size:12px;cursor:pointer}
+.linkbtn:hover{color:inherit;background:rgba(124,92,255,.2)}
 .asktitle{font-size:16px;font-weight:600;line-height:1.4;margin-bottom:18px}
 .askbtns{display:flex;gap:10px;justify-content:flex-end}
 .askbtns button{padding:10px 18px;border-radius:10px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.08);color:inherit;font:inherit;font-weight:600;cursor:pointer}
@@ -393,6 +404,16 @@
   </div>
 </div>
 
+<div class="modal" id="linkdlg" hidden>
+  <div class="mbox linkbox">
+    <div class="asktitle" id="linktitle"></div>
+    <div class="linksub" id="linksub"></div>
+    <input id="linksearch" type="search" placeholder="Search your Home Assistant plugs" autocomplete="off">
+    <div class="linklist" id="linklist"></div>
+    <div class="askbtns"><button id="linkauto">Use automatic</button><button id="linkclose">Close</button></div>
+  </div>
+</div>
+
 <div class="modal" id="ask" hidden>
   <div class="mbox askbox">
     <div class="asktitle" id="asktext"></div>
@@ -466,6 +487,7 @@ function stat(label, value, total, cls) {
 }
 
 function render(d) {
+  lastData = d;
   const sum = d.summary, f = d.fpp;
   $("title").textContent = d.show_name || "Show Control";
   document.title = d.show_name || "Show Control";
@@ -577,7 +599,8 @@ function render(d) {
       b.addEventListener("click", () => { ask(`Power-cycle ${name}? Its plug turns off for a few seconds, then back on.`, "Power-cycle", true, () => post("api/power-cycle", { name })); });
       tools.append(b);
     }
-    if (tools.children.length) box.append(tools);
+    tools.append(linkBtn(name, c.plug ? "Plug…" : "Link plug"));
+    box.append(tools);
     cs.append(box);
   }
 
@@ -608,6 +631,47 @@ function render(d) {
   }
 }
 
+let lastData = null, linkName = null;
+function openLink(name) {
+  linkName = name;
+  $("linktitle").textContent = "Link " + name;
+  const cur = (lastData.links || {})[name] || (lastData.devices[name] || {}).entity || (lastData.controllers[name] || {}).plug;
+  $("linksub").textContent = cur ? "Now: " + cur + ((lastData.links || {})[name] ? " (picked by you)" : " (found by name)") : "Pick the Home Assistant plug that powers it.";
+  $("linkauto").hidden = !(lastData.links || {})[name];
+  $("linksearch").value = ""; drawLinks(); $("linkdlg").hidden = false;
+  setTimeout(() => $("linksearch").focus(), 50);
+}
+function drawLinks() {
+  const q = low($("linksearch").value).trim();
+  const words = low(linkName).split(/[^a-z0-9]+/).filter(Boolean);
+  const used = {};
+  Object.entries(lastData.devices || {}).forEach(([n, x]) => { if (x.entity) used[x.entity] = n; });
+  Object.entries(lastData.controllers || {}).forEach(([n, x]) => { if (x.plug) used[x.plug] = n; });
+  const score = ([e, n]) => words.filter((w) => low(n + " " + e).includes(w)).length;
+  const rows = (lastData.switches || []).filter(([e, n]) => !q || low(n + " " + e).includes(q))
+    .sort((a, b) => score(b) - score(a) || low(a[1]).localeCompare(low(b[1])));
+  const box = $("linklist"); box.replaceChildren();
+  if (!rows.length) box.append(el("div", "empty", (lastData.switches || []).length ? "No plugs match that search." : "No Home Assistant plugs found yet."));
+  rows.forEach(([e, n, stt]) => {
+    const b = el("button", "linkrow" + (used[e] === linkName ? " cur" : ""));
+    const t = el("div"); t.append(el("div", "lnm", n), el("div", "lid", e + (used[e] && used[e] !== linkName ? " · used by " + used[e] : "")));
+    b.append(t, el("span", "lst " + (stt === "on" ? "on" : stt === "off" ? "off" : "na"), stt || "?"));
+    b.addEventListener("click", () => { $("linkdlg").hidden = true; post("api/link", { name: linkName, entity: e }); });
+    box.append(b);
+  });
+}
+document.addEventListener("DOMContentLoaded", () => {
+  $("linksearch").addEventListener("input", drawLinks);
+  $("linkclose").addEventListener("click", () => { $("linkdlg").hidden = true; });
+  $("linkauto").addEventListener("click", () => { $("linkdlg").hidden = true; post("api/link", { name: linkName, entity: "" }); });
+  $("linkdlg").addEventListener("click", (e) => { if (e.target.id === "linkdlg") $("linkdlg").hidden = true; });
+});
+function linkBtn(name, label) {
+  const b = el("button", "linkbtn", label);
+  b.addEventListener("click", (e) => { e.stopPropagation(); openLink(name); });
+  return b;
+}
+
 function devTile(name, dev) {
   const state = low(dev.state);
   const on = dev.online && isOn(state);
@@ -617,6 +681,7 @@ function devTile(name, dev) {
   txt.append(el("div", "nm", name),
     el("div", "stt", (!dev.online ? (state === "not found" ? "Not found" : "Unreachable") : (dev.state ?? "unknown")) + (dev.note ? " · " + dev.note : "")));
   t.append(el("div", "ic", icons[dev.kind] || icons.other), txt);
+  if (dev.matchable) t.append(linkBtn(name, state === "not found" ? "Link plug" : "⋯"));
   if (dev.switchable && dev.online) {
     t.classList.add("tap");
     t.title = "Tap to turn " + (on ? "off" : "on");

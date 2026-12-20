@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.30"
+VERSION = "1.31"
 
 
 # --------------------------------------------------------------------------
@@ -142,6 +142,8 @@ class ShowState:
         self.sun = None         # "up" / "down" from Home Assistant's sun.sun
         self.show_hours = False  # from sunset until tonight's show has ended
         self.cameras = []       # [{entity, name, state}] from Home Assistant
+        self.switches = []      # [[entity, name, state]] every Home Assistant switch, for linking by hand
+        self.links = {}         # name -> entity picked by hand on the dashboard
         self.events = deque(maxlen=1500)
         self.nights = []   # saved show-night records, newest first
         self.rf_today = None   # live Remote Falcon counter for the current show day
@@ -169,6 +171,8 @@ class ShowState:
                 "devices": copy.deepcopy(self.devices),
                 "sun": self.sun,
                 "cameras": copy.deepcopy(self.cameras),
+                "switches": copy.deepcopy(self.switches),
+                "links": dict(self.links),
                 "events": list(self.events)[:50],
                 "rules": copy.deepcopy(self.rule_info),
                 "nights": copy.deepcopy(self.nights[:30]),
@@ -847,6 +851,9 @@ class Monitor:
         switches = [(s["entity_id"], (s.get("attributes") or {}).get("friendly_name", s["entity_id"]))
                     for s in states if str(s.get("entity_id", "")).startswith("switch.")]
         plug_state = {s["entity_id"]: s.get("state") for s in states}
+        links = self.done.get("links") or {}
+        self.st.links = dict(links)
+        self.st.switches = sorted([[e, n, plug_state.get(e)] for e, n in switches], key=lambda x: str(x[1]).lower())
         cam_cfg = self.cfg.get("cameras", "all")
         if cam_cfg:
             cams = [{"entity": s["entity_id"],
@@ -878,7 +885,10 @@ class Monitor:
             if d.get("entity") or not d.get("match"):
                 continue
             label = d["match"] if isinstance(d["match"], str) else d["name"]
-            ent, note = match_plug(label, switches)
+            if links.get(d["name"]):
+                ent, note = links[d["name"]], ""
+            else:
+                ent, note = match_plug(label, switches)
             if ent != self.dev_entity.get(d["name"]):
                 self.st.event("plug", f"{d['name']} is {ent}" if ent else
                               f"No Home Assistant switch found for {d['name']} ({note})")
@@ -886,7 +896,9 @@ class Monitor:
                 self.dev_entity[d["name"]] = ent
         for c in self.controller_list():
             name = c["name"]
-            if c.get("plug"):
+            if links.get(name):
+                ent, note = links[name], ""
+            elif c.get("plug"):
                 ent, note = c["plug"], ""
             elif self.pc.get("auto_match_plugs", True):
                 ent, note = match_plug(name, switches)
@@ -1264,9 +1276,13 @@ class Monitor:
                                              "since": now(), "online": ok,
                                              "group": d.get("group", "Around the house"),
                                              "note": d.get("note", ""),
-                                             "switchable": bool(entity or d.get("set_url"))}
+                                             "switchable": bool(entity or d.get("set_url")),
+                                             "matchable": bool(d.get("match")) and not d.get("entity"),
+                                             "entity": entity}
                     continue
                 cur["switchable"] = bool(entity or d.get("set_url"))
+                cur["matchable"] = bool(d.get("match")) and not d.get("entity")
+                cur["entity"] = entity
                 if norm(cur["state"]) != norm(state):
                     self.st.event("device", f"{name}: {cur['state']} -> {state}")
                     cur.update(state=state, since=now())
@@ -2433,6 +2449,22 @@ def make_handler(st, mon, cfg):
                         return self.send(404, {"error": "no such rule"})
                     st.event("manual", f"Rule '{body['name']}' "
                                        f"{'enabled' if body['enabled'] else 'paused'}")
+                elif path == "/api/link":
+                    name, ent = body["name"], (body.get("entity") or "").strip()
+                    known = {d["name"] for d in mon.cfg.get("devices", [])} | {c["name"] for c in mon.controller_list()}
+                    if name not in known:
+                        return self.send(404, {"error": "no such device"})
+                    if ent and not ent.startswith("switch."):
+                        return self.send(400, {"error": "pick a switch"})
+                    links = dict(mon.done.get("links") or {})
+                    if ent:
+                        links[name] = ent
+                    else:
+                        links.pop(name, None)
+                        mon.dev_entity.pop(name, None)
+                    mon.mark_done("links", links)
+                    mon.match_plugs(force=True)
+                    st.event("plug", f"{name} linked to {ent} (from dashboard)" if ent else f"{name} back to automatic plug matching")
                 elif path == "/api/power-cycle":
                     name = body["name"]
                     if not mon.plugs.get(name):
