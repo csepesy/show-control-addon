@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.28"
+VERSION = "1.29"
 
 
 # --------------------------------------------------------------------------
@@ -140,6 +140,7 @@ class ShowState:
         self.controllers = {}   # name -> {online, host, since, last_seen, detail}
         self.devices = {}       # name -> {state, kind, entity, since, online}
         self.sun = None         # "up" / "down" from Home Assistant's sun.sun
+        self.show_hours = False  # from sunset until tonight's show has ended
         self.cameras = []       # [{entity, name, state}] from Home Assistant
         self.events = deque(maxlen=1500)
         self.nights = []   # saved show-night records, newest first
@@ -494,6 +495,9 @@ def check(cond, st, ctx):
             ctx["value"] = round(v, 1)
         return ok
 
+    if "show_hours" in cond:  # {"show_hours": true} = from sunset until tonight's show ends
+        return bool(st.show_hours) == bool(cond["show_hours"])
+
     if "sun" in cond:  # {"sun": "down"} = after sunset, before sunrise (Home Assistant sun.sun)
         return st.sun is not None and norm(cond["sun"]) == st.sun
 
@@ -782,6 +786,16 @@ class Monitor:
         self.st.week = self.compute_week()
         self.st.season = self.compute_season()
         self.st.rf_exclude = (self.cfg.get("remote_falcon") or {}).get("exclude", ["Christmas PSA"])
+        self.migrate_rules()
+        self.late_night = None
+        saved = self.done.get("night")
+        if isinstance(saved, dict) and saved.get("start") and not self.demo:
+            if self.show_day(saved["start"]) == self.show_day():
+                saved["idle_since"] = None
+                saved["restored"] = True
+                self.night = saved            # Show Control restarted mid-show: pick the night back up
+            else:
+                self.late_night = saved       # a show ended while Show Control was down: summarize it now
         self.rf = RemoteFalcon(cfg.get("remote_falcon"))
         self.rf_last = 0
         self.rf_ok = None
@@ -1439,15 +1453,47 @@ class Monitor:
             except Exception as e:
                 self.st.event("system", f"Couldn't save show-night state: {e}")
 
+    def migrate_rules(self):
+        """Older configs alerted about the garage any time the sun was down (even at 7 AM).
+        Limit that rule to show hours: sunset until tonight's show ends."""
+        for r in self.cfg.get("rules", []):
+            if r.get("name") == "Garage left open after sunset" and r.get("only_if") == {"sun": "down"}:
+                r["name"] = "Garage left open during the show"
+                r["only_if"] = {"show_hours": True}
+                r["description"] = "Alert if the garage door is open 5 minutes between sunset and the end of the show"
+
+    def save_night(self, n):
+        self.done["night"] = ({k: v for k, v in n.items() if k != "idle_since"} if n else None)
+        self.save_state()
+
+    def update_show_hours(self):
+        """Show hours = sunset until tonight's show ends (not the early morning)."""
+        day = self.show_day()
+        with self.st.lock:
+            ended = any(n.get("day") == day and n.get("lines") for n in self.st.nights)
+        evening = self.st.sun == "down" and dt.datetime.now().hour >= 12
+        self.st.show_hours = self.night is not None or (evening and not ended)
+
     def track_night(self):
         nc = self.night_cfg
         f = self.st.fpp
         t = now()
+        try:
+            self.update_show_hours()
+        except Exception:
+            pass
         playing = f.get("online") and f.get("status") == "playing"
         # Only the real show counts: a single test sequence or another playlist doesn't start a show night
         show_lists = [norm(x) for x in (nc.get("playlists") or self.cfg.get("quick_playlists") or [])]
-        if playing and self.night is None and show_lists and norm(f.get("playlist")) not in show_lists:
-            if self.ignored_play != f.get("playlist"):
+        if self.late_night:
+            n0, self.late_night = self.late_night, None
+            self.save_night(None)
+            if nc.get("summary", True) and not any(x.get("day") == self.show_day(n0["start"]) and x.get("lines")
+                                                   for x in self.st.nights):
+                threading.Thread(target=self.safe_summary, args=(n0, n0.get("last_t")), daemon=True).start()
+        # Only the real show counts: a test sequence or another playlist doesn't start (or keep going) a show night
+        if playing and show_lists and norm(f.get("playlist")) not in show_lists:
+            if self.night is None and self.ignored_play != f.get("playlist"):
                 self.ignored_play = f.get("playlist")
                 self.st.event("show", f"Not treating '{f.get('playlist') or f.get('sequence') or 'test'}' as the show "
                                       f"(no pre-show check or summary)")
@@ -1459,10 +1505,13 @@ class Monitor:
                 n = self.night = {"start": t, "first_seq": seq, "last_seq": seq, "songs": 1 if seq else 0,
                                   "checked": False, "idle_since": None, "playlist": f.get("playlist", "")}
                 self.st.event("show", f"Show started: {n['playlist'] or 'playlist'}")
+                self.save_night(n)
             n["idle_since"] = None
             if seq and seq != n["last_seq"]:
                 n["songs"] += 1
                 n["last_seq"] = seq
+                n["last_t"] = t
+                self.save_night(n)
                 if not n["first_seq"]:
                     n["first_seq"] = seq
             if not n["checked"] and self.done.get("pre_show") == self.show_day():
@@ -1491,10 +1540,14 @@ class Monitor:
                 n["idle_since"] = t
             elif t - n["idle_since"] >= float(nc.get("end_after_seconds", 180)):
                 self.night = None
+                self.save_night(None)
                 if nc.get("post_show_check", True) and self.done.get("post_show") != self.show_day():
                     self.post_due = t + float(nc.get("post_show_delay_seconds", 600))
                 if nc.get("summary", True):
-                    threading.Thread(target=self.night_summary, args=(n,), daemon=True).start()
+                    end = n["idle_since"]
+                    if n.get("restored") and n.get("last_t") and end - n["last_t"] > 900:
+                        end = n["last_t"] + 300   # picked back up after the show had already ended
+                    threading.Thread(target=self.safe_summary, args=(n, end), daemon=True).start()
 
     def poll_rf_plugin(self, n):
         """Read the Remote Falcon FPP plugin's own status page on the player (read-only,
@@ -1813,8 +1866,15 @@ class Monitor:
             self.actions.notify("Post-show check passed: all controllers off, porch and driveway lights on.",
                                 "Post-show check")
 
-    def night_summary(self, n):
-        start, end = n["start"], now()
+    def safe_summary(self, n, end=None):
+        try:
+            self.night_summary(n, end)
+        except Exception as e:
+            self.st.event("error", f"Couldn't build the nightly summary: {e}")
+            self.actions.notify(f"The show ended, but I couldn't build the summary ({e}).", "Tonight's show")
+
+    def night_summary(self, n, end=None):
+        start, end = n["start"], (end or now())
         evs = [e for e in list(self.st.events) if start <= e["t"] <= end]
         gear_names = {nm for nm, d in self.st.devices.items() if d.get("group") == "Show gear"}
 

@@ -235,14 +235,14 @@
       ]
     },
     {
-      "name": "Garage left open after sunset",
+      "name": "Garage left open during the show",
       "when": {
         "device": "Garage Door",
         "is": "open"
       },
       "for_seconds": 300,
       "only_if": {
-        "sun": "down"
+        "show_hours": true
       },
       "do": [
         {
@@ -250,7 +250,7 @@
           "title": "Garage open"
         }
       ],
-      "description": "Alert if the garage door is open 5 minutes any time after sunset"
+      "description": "Alert if the garage door is open 5 minutes between sunset and the end of the show"
     },
     {
       "name": "FPP went offline",
