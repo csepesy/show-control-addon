@@ -258,6 +258,21 @@
 .rfp .ph{align-items:center}
 .ph h2.rftitle{display:flex;align-items:center;gap:10px;font-size:17px;letter-spacing:.01em;text-transform:none;color:var(--text);font-weight:800}
 .rflogo{width:52px;height:52px;margin:-10px -6px -10px -12px;filter:drop-shadow(0 0 8px rgba(255,80,80,.4))}
+.wxp{display:grid;grid-template-columns:auto 1fr;gap:14px 28px;align-items:center;background:linear-gradient(135deg,rgba(56,189,248,.14),rgba(124,92,255,.08) 60%,rgba(255,255,255,.02))}
+@media (max-width:760px){.wxp{grid-template-columns:1fr}}
+.wxnow{display:flex;align-items:center;gap:14px}
+.wxico{font-size:46px;line-height:1;filter:drop-shadow(0 4px 12px rgba(56,189,248,.35))}
+.wxtemp{font-size:38px;font-weight:700;letter-spacing:-.03em;line-height:1}
+.wxcond{font-size:14px;color:var(--dim);margin-top:4px}
+.wxdet{font-size:12.5px;color:var(--dim);line-height:1.6;margin-left:8px;padding-left:14px;border-left:1px solid rgba(255,255,255,.08)}
+.wxk{font-size:12px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px}
+.wxstrip{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none}
+.wxh{flex:1;min-width:54px;text-align:center;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.06);border-radius:12px;padding:8px 4px}
+.wxh.wet{border-color:rgba(56,189,248,.5);background:rgba(56,189,248,.12)}
+.wxht{font-size:11.5px;color:var(--dim)}.wxhi{font-size:20px;margin:3px 0}.wxhv{font-size:15px;font-weight:600}.wxhr{font-size:11px;color:#7dd3fc;min-height:14px}
+.wxwarn,.wxok{grid-column:1/-1;font-size:13px;border-radius:10px;padding:8px 12px}
+.wxwarn{background:rgba(251,191,36,.12);color:#fcd34d;border:1px solid rgba(251,191,36,.3)}
+.wxok{color:#6ee7b7;background:rgba(52,211,153,.08)}
 .wxsub{font-size:11.5px;color:var(--dim);margin-top:4px;line-height:1.3}
 .rfhours{margin-top:18px;padding-top:14px;border-top:1px solid rgba(255,255,255,.06)}
 .rfhk{font-size:12px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em;margin-bottom:10px}
@@ -313,6 +328,8 @@
     <div class="countdown" id="countdown"></div>
     <div class="actions" id="actions"></div>
   </section>
+
+  <section class="panel wxp" id="wxpanel" hidden></section>
 
   <div class="stats" id="stats"></div>
 
@@ -504,13 +521,6 @@ function render(d) {
   const temps = Object.entries(f.sensors || {}).filter(([k]) => /temp/i.test(k) || low((f.sensor_types || {})[k]).startsWith("temp"))
     .map(([, v]) => parseFloat(v)).filter((n) => !isNaN(n));
   if (temps.length) { const hi = Math.max(...temps); st.append(stat("Hottest temp", hi.toFixed(1) + "°C", null, hi > 70 ? "warnv" : "")); }
-  const wx = d.weather;
-  if (wx && wx.summary) {
-    const t = stat(wx.issues && wx.issues.length ? "⚠ Showtime weather" : "Showtime weather", wx.summary.split(",")[0], null, wx.issues && wx.issues.length ? "warnv" : "good");
-    t.title = wx.summary + (wx.issues && wx.issues.length ? "\n" + wx.issues.join("\n") : "");
-    t.append(el("div", "wxsub", wx.issues && wx.issues.length ? wx.issues.join(" · ") : wx.summary.split(",").slice(1).join(",").trim()));
-    st.append(t);
-  }
 
 
   // devices
@@ -861,6 +871,41 @@ function renderHours(hours, today) {
   });
   box.append(row);
 }
+const WX = { "clear-night": ["🌙", "Clear"], "sunny": ["☀️", "Sunny"], "partlycloudy": ["⛅", "Partly cloudy"],
+  "cloudy": ["☁️", "Cloudy"], "rainy": ["🌧️", "Rain"], "pouring": ["🌧️", "Heavy rain"], "snowy": ["🌨️", "Snow"],
+  "snowy-rainy": ["🌨️", "Sleet"], "lightning": ["🌩️", "Lightning"], "lightning-rainy": ["⛈️", "Storms"],
+  "fog": ["🌫️", "Fog"], "hail": ["🌨️", "Hail"], "windy": ["💨", "Windy"], "windy-variant": ["💨", "Windy"], "exceptional": ["⚠️", "Severe"] };
+const wxi = (c) => (WX[c] || ["🌡️", c ? String(c).replace(/-/g, " ") : ""]);
+function renderWeather(w) {
+  const p = $("wxpanel");
+  if (!w || !w.now) { p.hidden = true; return; }
+  p.hidden = false; p.replaceChildren();
+  const deg = (v) => (v == null ? "–" : Math.round(v) + "°");
+  const now = el("div", "wxnow");
+  const [ico, label] = wxi(w.now.cond);
+  now.append(el("div", "wxico", ico));
+  const nt = el("div"); nt.append(el("div", "wxtemp", deg(w.now.temp) + (w.unit || "").replace("°", "")), el("div", "wxcond", label));
+  now.append(nt);
+  const det = el("div", "wxdet");
+  if (w.now.feels != null) det.append(el("div", null, "Feels " + deg(w.now.feels)));
+  if (w.now.wind != null) det.append(el("div", null, "Wind " + Math.round(w.now.wind) + " " + (w.wind_unit || "")));
+  if (w.now.humidity != null) det.append(el("div", null, "Humidity " + Math.round(w.now.humidity) + "%"));
+  now.append(det);
+  const right = el("div", "wxright");
+  const showHrs = (w.hours || []).length ? w.hours : (w.later || []);
+  right.append(el("div", "wxk", (w.hours || []).length ? "During tonight's show" : "Next few hours"));
+  const strip = el("div", "wxstrip");
+  showHrs.slice(0, 8).forEach((h) => {
+    const c = el("div", "wxh" + (h.rain >= 50 ? " wet" : ""));
+    c.append(el("div", "wxht", new Date(h.t * 1000).toLocaleTimeString([], { hour: "numeric" })),
+      el("div", "wxhi", wxi(h.cond)[0]), el("div", "wxhv", deg(h.temp)), el("div", "wxhr", h.rain != null ? "💧" + Math.round(h.rain) + "%" : ""));
+    strip.append(c);
+  });
+  right.append(strip);
+  p.append(now, right);
+  if (w.issues && w.issues.length) p.append(el("div", "wxwarn", "⚠ Heads up for the show: " + w.issues.join(" · ")));
+  else if (w.sunset) p.append(el("div", "wxok", "✓ No rain, wind or freezing expected during the show"));
+}
 function renderSeason(s) {
   const p = $("seasonpanel");
   if (!s || !s.shows) { p.hidden = true; return; }
@@ -966,7 +1011,7 @@ async function refresh() {
     const r = await fetch("api/status" + location.search, { cache: "no-store" });
     const data = await r.json();
     lastWeek = data.week || null;
-    render(data); renderRF(data); renderCams(data.cameras || []); window.rfExclude = data.rf_exclude || []; renderNights(data.nights || []); renderSeason(data.season); lastOk = Date.now();
+    render(data); renderRF(data); renderCams(data.cameras || []); window.rfExclude = data.rf_exclude || []; renderNights(data.nights || []); renderSeason(data.season); renderWeather(data.weather); lastOk = Date.now();
   } catch (e) {
     $("updated").replaceChildren(el("span", "stale", "Can't reach Show Control"));
   }

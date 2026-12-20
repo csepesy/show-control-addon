@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.27"
+VERSION = "1.28"
 
 
 # --------------------------------------------------------------------------
@@ -1125,7 +1125,7 @@ class Monitor:
         if wc.get("enabled", True) is False:
             return
         t = now()
-        if t - self.weather_last < float(wc.get("check_minutes", 30)) * 60:
+        if t - self.weather_last < float(wc.get("check_minutes", 15)) * 60:
             return
         self.weather_last = t
         try:
@@ -1136,6 +1136,7 @@ class Monitor:
                        "precipitation_probability": [10, 20, 60, 70, 30, 10][h], "condition": "rainy" if h in (2, 3) else "cloudy",
                        "wind_speed": 8 + h * 3, "wind_gust_speed": 14 + h * 5} for h in range(6)]
                 entity = "weather.demo"
+                cur = {"cond": "cloudy", "temp": 36, "humidity": 82, "wind": 7}
             elif self.ha.enabled:
                 entity = wc.get("entity") or self.weather_entity
                 if not entity:
@@ -1154,6 +1155,8 @@ class Monitor:
                 if sun.get("state") == "below_horizon":
                     sunset = min(sunset, t)   # the show may already be on
                 fc = self.ha.forecast(entity, "hourly")
+                cur = {"cond": w.get("state"), "temp": attrs.get("temperature"), "humidity": attrs.get("humidity"),
+                       "wind": attrs.get("wind_speed"), "feels": attrs.get("apparent_temperature")}
             else:
                 return
         except Exception as e:
@@ -1199,7 +1202,9 @@ class Monitor:
         self.st.weather = {"entity": entity, "summary": summary, "issues": issues, "sunset": sunset,
                            "hours": [{"t": ts(f), "temp": f.get("temperature"), "rain": f.get("precipitation_probability"),
                                       "wind": f.get("wind_speed"), "cond": f.get("condition")} for f in window],
-                           "unit": unit, "wind_unit": wunit, "updated": t}
+                           "unit": unit, "wind_unit": wunit, "updated": t, "now": cur,
+                           "later": [{"t": ts(f), "temp": f.get("temperature"), "rain": f.get("precipitation_probability"),
+                                      "cond": f.get("condition")} for f in fc[:8]]}
         # one heads-up per show day, a while before sunset
         warn_at = sunset - float(wc.get("warn_minutes_before_sunset", 90)) * 60
         if issues and t >= warn_at and t <= sunset + hours * 3600 and self.done.get("weather") != self.show_day():
