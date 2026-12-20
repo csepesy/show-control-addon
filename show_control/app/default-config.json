@@ -350,5 +350,6 @@
     "exclude": [
       "Christmas PSA"
     ]
-  }
+  },
+  "listen_url": "https://player.pulsemesh.io"
 }
