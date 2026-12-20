@@ -1,0 +1,852 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#070b16">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon.svg">
+<title>Show Control</title>
+<style>
+  :root {
+    --bg: #070b16; --panel: rgba(20, 28, 48, .72); --tile: rgba(255, 255, 255, .045); --tile-h: rgba(255, 255, 255, .08);
+    --line: rgba(255, 255, 255, .08); --text: #eef2fb; --dim: #8a96b2; --faint: #5d6886;
+    --ok: #34d399; --warn: #fbbf24; --bad: #f87171; --ice: #7dd3fc; --green: #22c55e;
+    --r: 18px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html { background: var(--bg); }
+  body {
+    margin: 0; color: var(--text); min-height: 100vh;
+    font: 15px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    padding: max(18px, env(safe-area-inset-top)) clamp(12px, 3vw, 28px) 48px;
+    background:
+      radial-gradient(900px 500px at 8% -10%, rgba(239, 68, 68, .14), transparent 60%),
+      radial-gradient(900px 600px at 100% 0%, rgba(34, 197, 94, .11), transparent 60%),
+      radial-gradient(700px 500px at 50% 110%, rgba(125, 211, 252, .07), transparent 60%),
+      var(--bg);
+    background-attachment: fixed;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+  .wrap > *, .cols > *, .hero > * { min-width: 0; }
+
+  header { display: flex; align-items: center; gap: 12px; padding: 2px 4px 4px; }
+  header img { width: 38px; height: 38px; filter: drop-shadow(0 0 10px rgba(255, 211, 77, .35)); }
+  .title { flex: 1; min-width: 0; }
+  h1 { font-size: 21px; margin: 0; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .updated { color: var(--faint); font-size: 12px; }
+  .pill { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 650; border: 1px solid var(--line); background: var(--tile); }
+  .pill .d { width: 8px; height: 8px; border-radius: 50%; }
+  .ok .d { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+  .warn .d { background: var(--warn); box-shadow: 0 0 10px var(--warn); }
+  .bad .d { background: var(--bad); box-shadow: 0 0 10px var(--bad); animation: pulse 1.6s infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+
+  .alerts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .alerts:empty { display: none; }
+  .alert { padding: 8px 12px; border-radius: 12px; font-size: 13px; font-weight: 600; background: rgba(248, 113, 113, .12); color: #fecaca; border: 1px solid rgba(248, 113, 113, .25); }
+  .alert.w { background: rgba(251, 191, 36, .1); color: #fde68a; border-color: rgba(251, 191, 36, .25); }
+
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 18px; backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
+  .ph { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 12px; gap: 10px; }
+  .ph h2 { margin: 0; font-size: 12px; letter-spacing: .09em; text-transform: uppercase; color: var(--dim); font-weight: 700; }
+  .ph .meta { font-size: 12px; color: var(--dim); }
+
+  .hero { display: grid; grid-template-columns: 1fr auto; gap: 18px; align-items: center; position: relative; overflow: hidden; }
+  .hero::after { content: ""; position: absolute; inset: auto -40px -60px auto; width: 260px; height: 260px; border-radius: 50%; background: radial-gradient(circle, rgba(34, 197, 94, .16), transparent 65%); pointer-events: none; }
+  .hero.idle::after { background: radial-gradient(circle, rgba(125, 211, 252, .1), transparent 65%); }
+  .hero.off::after { background: radial-gradient(circle, rgba(248, 113, 113, .16), transparent 65%); }
+  .eyebrow { display: flex; align-items: center; gap: 8px; font-size: 12px; letter-spacing: .09em; text-transform: uppercase; color: var(--dim); font-weight: 700; }
+  .eq { display: inline-flex; gap: 2px; align-items: flex-end; height: 12px; }
+  .eq i { width: 3px; background: var(--ok); border-radius: 2px; animation: eq 1s infinite ease-in-out; }
+  .eq i:nth-child(2) { animation-delay: .2s; } .eq i:nth-child(3) { animation-delay: .4s; }
+  @keyframes eq { 0%, 100% { height: 3px; } 50% { height: 12px; } }
+  .song { font-size: clamp(24px, 4vw, 34px); font-weight: 750; letter-spacing: -.02em; margin: 6px 0 4px; line-height: 1.15; }
+  .sub { color: var(--dim); font-size: 13px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  .chip { font-size: 12px; padding: 4px 9px; border-radius: 999px; background: var(--tile); border: 1px solid var(--line); color: var(--dim); }
+  .chip b { color: var(--text); font-weight: 650; margin-left: 3px; }
+  .countdown { text-align: right; position: relative; z-index: 1; }
+  .countdown .big { font-size: clamp(30px, 5vw, 44px); font-weight: 750; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+  .countdown .lbl { font-size: 12px; color: var(--dim); }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; grid-column: 1 / -1; position: relative; z-index: 1; }
+  .actions:empty { display: none; }
+
+  button { font: inherit; font-weight: 650; font-size: 13px; color: var(--text); background: var(--tile); border: 1px solid var(--line); border-radius: 12px; padding: 9px 14px; cursor: pointer; transition: background .15s, border-color .15s, transform .05s; }
+  button:hover { background: var(--tile-h); border-color: rgba(255, 255, 255, .16); }
+  button:active { transform: scale(.97); }
+  button.primary { background: linear-gradient(135deg, #16a34a, #15803d); border-color: transparent; }
+  button.danger { color: #fca5a5; }
+  button:disabled { opacity: .5; cursor: default; }
+
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
+  .stat .k { font-size: 12px; color: var(--dim); font-weight: 600; }
+  .stat .v { font-size: 24px; font-weight: 750; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .stat .v small { font-size: 14px; color: var(--dim); font-weight: 600; }
+  .stat.good .v { color: var(--ok); } .stat.warnv .v { color: var(--warn); } .stat.badv .v { color: var(--bad); }
+
+  .cols { display: grid; gap: 14px; grid-template-columns: 1fr; align-items: start; }
+  @media (min-width: 900px) { .cols { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); } }
+
+  .ctrls { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .ctrl { position: relative; background: var(--tile); border: 1px solid var(--line); border-radius: 14px; padding: 12px 12px 10px; }
+  .ctrl.down { background: rgba(248, 113, 113, .08); border-color: rgba(248, 113, 113, .35); }
+  .ctrl .n { display: flex; align-items: flex-start; gap: 8px; line-height: 1.25; font-weight: 650; font-size: 14px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; margin-top: 5px; }
+  .dot.on { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .dot.off { background: var(--bad); box-shadow: 0 0 8px var(--bad); animation: pulse 1.6s infinite; }
+  .ctrl .m { font-size: 11px; color: var(--faint); margin-top: 4px; line-height: 1.35; }
+  .ctrl .s { font-size: 12px; color: var(--dim); margin-top: 6px; }
+  .ctrl.down .s { color: #fca5a5; }
+  .tools { display: flex; gap: 6px; margin-top: 10px; }
+  .cyc { flex: 1; height: 28px; padding: 0 4px; border-radius: 9px; font-size: 12px; line-height: 1; color: var(--dim); white-space: nowrap; }
+  .ctrl.down .cyc { color: #fca5a5; border-color: rgba(248, 113, 113, .4); }
+
+  .grp { display: flex; justify-content: space-between; align-items: baseline; margin: 16px 2px 8px; }
+  .grp:first-child { margin-top: 0; }
+  .grp .g { font-size: 13px; font-weight: 650; }
+  .grp .gs { font-size: 12px; color: var(--dim); }
+  .grp .gs.warn { color: var(--warn); }
+  .sublbl { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); margin: 10px 2px 6px; }
+  .grp + .sublbl { margin-top: 2px; }
+  .devs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .dev { display: flex; align-items: center; gap: 10px; background: var(--tile); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; min-height: 58px; transition: background .15s, border-color .15s; }
+  .dev.tap { cursor: pointer; }
+  .dev.tap:hover { background: var(--tile-h); }
+  .dev .ic { font-size: 20px; width: 26px; text-align: center; flex: none; }
+  .dev.offstate .ic { filter: grayscale(1); opacity: .45; }
+  .dev .txt { min-width: 0; flex: 1; }
+  .dev .nm { font-size: 13px; font-weight: 600; line-height: 1.25; }
+  .dev .stt { font-size: 12px; color: var(--dim); text-transform: capitalize; }
+  .dev.onstate .stt { color: var(--ok); }
+  .dev.problem { border-color: rgba(251, 191, 36, .45); background: rgba(251, 191, 36, .07); }
+  .dev.problem .stt { color: var(--warn); }
+  .garage { grid-column: 1 / -1; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 14px; padding: 12px 16px; }
+  .garage .nm { font-size: 15px; }
+  .garage .stt { font-size: 13px; font-weight: 650; }
+  .garage.isopen { border-color: rgba(251, 191, 36, .45); background: rgba(251, 191, 36, .07); }
+  .garage.isopen .stt { color: var(--warn); }
+  .garage.isclosed .stt { color: var(--ok); }
+  .garage button { min-width: 96px; }
+  .garage button.open { color: var(--ok); border-color: rgba(52, 211, 153, .4); }
+  .garage button.close { color: var(--warn); border-color: rgba(251, 191, 36, .45); }
+
+  details.panel { padding: 0; }
+  summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 12px; padding: 16px 18px; user-select: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary h2 { margin: 0; font-size: 12px; letter-spacing: .09em; text-transform: uppercase; color: var(--dim); font-weight: 700; flex: none; }
+  summary .meta { flex: 1; min-width: 0; font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  summary .chev { width: 24px; height: 24px; border-radius: 8px; display: grid; place-items: center; background: var(--tile); color: var(--dim); transition: transform .2s; font-size: 11px; flex: none; }
+  details[open] summary .chev { transform: rotate(180deg); }
+  .dbody { padding: 0 18px 14px; }
+
+  .rule { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-top: 1px solid var(--line); }
+  .rule .rt { flex: 1; min-width: 0; }
+  .rule .rn { font-size: 14px; font-weight: 600; }
+  .rule .rd { font-size: 12px; color: var(--dim); margin-top: 1px; }
+  .rule.paused .rn { color: var(--dim); }
+  .switch { position: relative; width: 42px; height: 24px; flex: none; }
+  .switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; z-index: 1; }
+  .switch span { position: absolute; inset: 0; background: rgba(255, 255, 255, .12); border-radius: 999px; transition: .2s; }
+  .switch span::before { content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .2s; box-shadow: 0 1px 3px rgba(0, 0, 0, .4); }
+  .switch input:checked + span { background: var(--green); }
+  .switch input:checked + span::before { transform: translateX(18px); }
+
+  .ev { display: grid; grid-template-columns: 64px 74px 1fr; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; }
+  .ev .t { color: var(--faint); font-variant-numeric: tabular-nums; }
+  .ev .k { font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ice); padding-top: 2px; }
+  .ev .k.error, .ev .k.controller { color: #fca5a5; }
+  .ev .k.notify { color: var(--warn); }
+  .ev .k.power, .ev .k.action, .ev .k.manual { color: var(--ok); }
+  .log { max-height: 380px; overflow: auto; }
+  .empty { color: var(--dim); font-size: 13px; padding: 6px 0; }
+  .stale { color: var(--warn); }
+
+  .cams { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+  .cam { position: relative; border-radius: 14px; overflow: hidden; background: #000; border: 1px solid var(--line); aspect-ratio: 16 / 9; cursor: zoom-in; }
+  .cam img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cam .cl { position: absolute; left: 0; right: 0; bottom: 0; padding: 18px 12px 8px; font-size: 13px; font-weight: 650; background: linear-gradient(transparent, rgba(0, 0, 0, .75)); display: flex; justify-content: space-between; gap: 8px; }
+  .cam .cl .ts { color: var(--dim); font-weight: 500; font-size: 11px; }
+  .cam.err::after { content: "No picture"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); font-size: 13px; }
+  .modal { position: fixed; inset: 0; background: rgba(2, 4, 10, .85); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); display: grid; place-items: center; z-index: 10; padding: 16px; }
+  .modal[hidden] { display: none; }
+  .mbox { width: min(1100px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+  .mhead { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px 10px 16px; font-weight: 650; }
+  .mbox img { width: 100%; display: block; background: #000; max-height: 80vh; object-fit: contain; }
+
+  @media (max-width: 600px) {
+    .hero { grid-template-columns: 1fr; }
+    .countdown { text-align: left; }
+    .ev { grid-template-columns: 56px 1fr; }
+    .ev .k { display: none; }
+    .stats { grid-template-columns: 1fr 1fr; }
+    .panel { padding: 14px; }
+    .devs, .ctrls { grid-template-columns: 1fr 1fr; }
+    .garage { grid-template-columns: auto 1fr; }
+    .garage button { grid-column: 1 / -1; width: 100%; }
+  }
+.cam.liveonly{cursor:pointer}
+.cam .ph{aspect-ratio:16/9;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;background:linear-gradient(135deg,rgba(80,110,200,.18),rgba(20,24,40,.6));font-weight:600;font-size:14px}
+.cam .ph .phi{font-size:28px}.cam .ph .phs{font-weight:400;font-size:12px;opacity:.7}
+.askbox{max-width:360px;padding:22px}
+.asktitle{font-size:16px;font-weight:600;line-height:1.4;margin-bottom:18px}
+.askbtns{display:flex;gap:10px;justify-content:flex-end}
+.askbtns button{padding:10px 18px;border-radius:10px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.08);color:inherit;font:inherit;font-weight:600;cursor:pointer}
+.askbtns #askyes{background:#3b82f6;border-color:#3b82f6}
+.askbtns #askyes.danger{background:#dc2626;border-color:#dc2626}
+.ctrl.warn{border-color:rgba(245,158,11,.6)}
+.ctrl .sp{color:#fbbf24;font-size:12px;font-weight:600;margin-top:4px;line-height:1.3}
+#nightpick{background:var(--tile,rgba(255,255,255,.06));color:var(--text);border:1px solid var(--line);border-radius:10px;padding:6px 10px;font:inherit;font-size:13px}
+.nhead{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-bottom:12px}
+.nday{font-size:18px;font-weight:700;width:100%}
+.nfacts{color:var(--dim);font-size:13px}
+.nbadge{font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px}
+.nbadge.ok{background:rgba(52,211,153,.15);color:var(--ok)}.nbadge.warn{background:rgba(251,191,36,.15);color:var(--warn)}
+.ngrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:12px}
+.nchk{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:rgba(255,255,255,.03)}
+.nchk.ok{border-color:rgba(52,211,153,.35)}.nchk.bad{border-color:rgba(251,191,36,.5)}
+.nct{font-weight:700;font-size:13px;margin-bottom:4px}.nchk.ok .nct{color:var(--ok)}.nchk.bad .nct{color:var(--warn)}
+.nci{font-size:13px;color:var(--text);line-height:1.4}
+.nlines{margin:0 0 10px;padding-left:18px;line-height:1.6;font-size:14px}
+.ntl summary{cursor:pointer;color:var(--dim);font-size:13px;padding:4px 0}
+.ntr{display:flex;gap:10px;font-size:13px;padding:3px 0;border-top:1px solid var(--line)}
+.ntt{color:var(--dim);min-width:64px}
+.stat.rf .v{color:#c4b5fd}.stat .rfs{font-size:12px;color:var(--dim);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.week{border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:14px;background:linear-gradient(135deg,rgba(124,58,237,.12),rgba(59,130,246,.06))}
+.wkt{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:700;margin-bottom:8px}
+.wkr{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:8px}
+.wkv{font-size:22px;font-weight:800}.wkk{font-size:11px;color:var(--dim)}
+.wkbars{display:flex;align-items:flex-end;gap:8px;height:64px;margin:12px 0 6px}
+.wkb{display:flex;flex-direction:column;align-items:center;gap:3px;flex:1}
+.wkbar{width:100%;max-width:28px;border-radius:6px 6px 2px 2px;background:linear-gradient(180deg,#a78bfa,#6d28d9)}.wkbar.warn{background:linear-gradient(180deg,#fcd34d,#d97706)}
+.wkbl{font-size:10px;color:var(--dim)}
+.wkx{font-size:13px;margin-top:4px}
+.nrf{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:12px;background:rgba(167,139,250,.08)}
+.nrf .nct{color:#c4b5fd}.nrr{display:flex;justify-content:space-between;font-size:13px;padding:2px 0}.nrc{color:var(--dim)}
+.rfp{background:radial-gradient(120% 140% at 0% 0%,rgba(139,92,246,.22),transparent 55%),radial-gradient(120% 140% at 100% 100%,rgba(236,72,153,.14),transparent 55%),var(--panel,rgba(255,255,255,.03))}
+.seg{display:inline-flex;background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:10px;padding:2px}
+.seg button{background:none;border:0;color:var(--dim);font:inherit;font-size:12px;font-weight:700;padding:5px 10px;border-radius:8px;cursor:pointer}
+.seg button.on{background:rgba(167,139,250,.25);color:#fff}
+.rfhead{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin:4px 0 16px}
+.rfn{font-size:56px;font-weight:900;line-height:1;background:linear-gradient(90deg,#c4b5fd,#f0abfc);-webkit-background-clip:text;background-clip:text;color:transparent;font-variant-numeric:tabular-nums}
+.rfl{color:var(--dim);font-size:13px;margin-top:4px}
+.rflast{text-align:right;max-width:55%}
+.rfk{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:700}
+.rfsong{font-size:17px;font-weight:800;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rfk2{font-size:12px;color:var(--dim)}
+.rfbars{display:flex;flex-direction:column;gap:9px}
+.rfrow{display:grid;grid-template-columns:minmax(0,38%) 1fr 36px;align-items:center;gap:10px}
+.rfname{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;min-width:0}
+.rfname span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rfrank{flex:none;width:20px;height:20px;border-radius:6px;background:rgba(255,255,255,.07);font-size:11px;display:grid;place-items:center;color:var(--dim)}
+.rfrow.top .rfrank{background:linear-gradient(135deg,#fbbf24,#f59e0b);color:#1a1205}
+.rftrack{height:12px;border-radius:6px;background:rgba(255,255,255,.06);overflow:hidden}
+.rfbar{height:100%;width:0;border-radius:6px;background:linear-gradient(90deg,#7c3aed,#c026d3);transition:width .8s cubic-bezier(.2,.8,.2,1);box-shadow:0 0 12px rgba(192,38,211,.45)}
+.rfrow.top .rfbar{background:linear-gradient(90deg,#f59e0b,#f472b6)}
+.rfcount{text-align:right;font-weight:800;font-variant-numeric:tabular-nums}
+.rfmore{font-size:12px;color:var(--dim);margin-top:2px}
+@media (max-width:600px){.rfrow{grid-template-columns:1fr 36px;grid-template-areas:"n c" "t t";row-gap:4px}.rfname{grid-area:n}.rfcount{grid-area:c}.rftrack{grid-area:t}.rfn{font-size:48px}}
+.rfrange{display:flex;gap:10px;flex-wrap:wrap;margin:-2px 0 12px}
+.rfrange label{font-size:12px;color:var(--dim);display:flex;align-items:center;gap:6px}
+.rfrange input{background:rgba(255,255,255,.06);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:5px 8px;font:inherit;font-size:13px;color-scheme:dark}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <img src="icon.svg" alt="">
+    <div class="title">
+      <h1 id="title">Show Control</h1>
+      <div class="updated" id="updated">Connecting…</div>
+    </div>
+    <span id="pill" class="pill ok"><span class="d"></span><span id="pilltext">…</span></span>
+  </header>
+
+  <div class="alerts" id="alerts"></div>
+
+  <section class="panel hero" id="hero">
+    <div>
+      <div class="eyebrow" id="eyebrow">Now playing</div>
+      <div class="song" id="song">…</div>
+      <div class="sub" id="songsub"></div>
+      <div class="chips" id="chips"></div>
+    </div>
+    <div class="countdown" id="countdown"></div>
+    <div class="actions" id="actions"></div>
+  </section>
+
+  <div class="stats" id="stats"></div>
+
+  <section class="panel rfp" id="rfpanel" hidden>
+    <div class="ph"><h2>🎄 Remote Falcon</h2>
+      <div class="seg" id="rfseg"><button data-v="today" class="on">Today</button><button data-v="week">Week</button><button data-v="month">Month</button><button data-v="custom">Custom</button></div>
+    </div>
+    <div class="rfrange" id="rfrange" hidden>
+      <label>From <input type="date" id="rffrom"></label>
+      <label>To <input type="date" id="rfto"></label>
+    </div>
+    <div class="rfhead">
+      <div class="rftotal"><div class="rfn" id="rfn">0</div><div class="rfl" id="rfl">viewer requests today</div></div>
+      <div class="rflast" id="rflast"></div>
+    </div>
+    <div class="rfbars" id="rfbars"></div>
+  </section>
+
+  <div class="cols">
+    <section class="panel">
+      <div class="ph"><h2>Show gear &amp; house</h2><span class="meta" id="devmeta"></span></div>
+      <div id="devices"></div>
+    </section>
+    <section class="panel">
+      <div class="ph"><h2>Controllers</h2><span class="meta" id="ctrlmeta"></span></div>
+      <div class="ctrls" id="controllers"></div>
+    </section>
+  </div>
+
+  <section class="panel" id="campanel" hidden>
+    <div class="ph"><h2>Cameras</h2><span class="meta" id="cammeta"></span></div>
+    <div class="cams" id="cams"></div>
+  </section>
+
+  <section class="panel" id="nightpanel" hidden>
+    <div class="ph"><h2>Show nights</h2><select id="nightpick" aria-label="Pick a night"></select></div>
+    <div id="nightbody"></div>
+  </section>
+
+  <details class="panel" id="rulesbox">
+    <summary><h2>Automations</h2><span class="meta" id="rulesmeta"></span><span class="chev">▼</span></summary>
+    <div class="dbody" id="rules"></div>
+  </details>
+
+  <details class="panel" id="eventsbox">
+    <summary><h2>Activity</h2><span class="meta" id="eventsmeta"></span><span class="chev">▼</span></summary>
+    <div class="dbody log" id="events"></div>
+  </details>
+</div>
+
+<div class="modal" id="modal" hidden>
+  <div class="mbox">
+    <div class="mhead"><span id="mtitle"></span><button id="mclose">Close</button></div>
+    <img id="mimg" alt="">
+  </div>
+</div>
+
+<div class="modal" id="ask" hidden>
+  <div class="mbox askbox">
+    <div class="asktitle" id="asktext"></div>
+    <div class="askbtns"><button id="askno">Cancel</button><button id="askyes">Yes</button></div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+// In-page confirmation (works inside the Home Assistant apps, where browser pop-ups may not show)
+let askCb = null;
+function ask(text, yesLabel, danger, cb) {
+  $("asktext").textContent = text;
+  $("askyes").textContent = yesLabel || "Yes";
+  $("askyes").className = danger ? "danger" : "";
+  askCb = cb; $("ask").hidden = false;
+}
+function askDone(ok) { $("ask").hidden = true; const cb = askCb; askCb = null; if (ok && cb) cb(); }
+document.addEventListener("DOMContentLoaded", () => {
+  $("askyes").addEventListener("click", () => askDone(true));
+  $("askno").addEventListener("click", () => askDone(false));
+  $("ask").addEventListener("click", (e) => { if (e.target.id === "ask") askDone(false); });
+});
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const ago = (t) => { if (!t) return "never"; const s = Math.max(0, Math.round(Date.now() / 1000 - t));
+  if (s < 60) return s + "s"; if (s < 3600) return Math.round(s / 60) + "m";
+  if (s < 86400) return Math.round(s / 3600) + "h"; return Math.round(s / 86400) + "d"; };
+const clock = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const low = (s) => String(s ?? "").toLowerCase();
+const icons = { light: "💡", power: "🔌", network: "📶", fan: "🌀", radio: "📻", sensor: "🌡️", other: "⚙️" };
+const isOn = (s) => ["on", "open", "opening", "home", "online", "playing"].includes(low(s));
+
+async function post(url, body) {
+  try {
+    const r = await fetch(url + location.search, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!r.ok) { const e = await r.json().catch(() => ({})); alert(e.error || "That didn't work"); }
+  } catch (e) { alert("Can't reach Show Control"); }
+  refresh();
+}
+
+const SVGNS = "http://www.w3.org/2000/svg";
+function garageIcon(state) {
+  const st = low(state);
+  const open = st === "open", moving = st === "opening" || st === "closing";
+  const color = open ? "#fbbf24" : moving ? "#7dd3fc" : "#34d399";
+  const svg = document.createElementNS(SVGNS, "svg");
+  svg.setAttribute("viewBox", "0 0 48 40"); svg.setAttribute("width", "44"); svg.setAttribute("height", "37");
+  const add = (tag, attrs) => { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); svg.append(e); };
+  add("path", { d: "M3 16 L24 3 L45 16", fill: "none", stroke: "#cbd5e1", "stroke-width": "3", "stroke-linecap": "round", "stroke-linejoin": "round" });
+  add("path", { d: "M8 14 V37 H40 V14", fill: "none", stroke: "#cbd5e1", "stroke-width": "3", "stroke-linejoin": "round" });
+  add("rect", { x: "13", y: "19", width: "22", height: "18", fill: "#070b16" });
+  const slats = open ? 1 : moving ? 2 : 4;
+  for (let i = 0; i < slats; i++) add("rect", { x: "13", y: String(19 + i * 4.5), width: "22", height: "3.6", rx: "0.8", fill: color });
+  return svg;
+}
+
+function fmtSensor(k, v, type) {
+  const n = parseFloat(v); type = low(type);
+  if (isNaN(n)) return String(v);
+  if (type.startsWith("temp") || /temp|cpu/i.test(k)) return n.toFixed(1) + "°C";
+  if (type.startsWith("volt") || /^v\d*$|volt/i.test(k)) return n.toFixed(1) + "V";
+  return String(Math.round(n * 10) / 10);
+}
+
+function stat(label, value, total, cls) {
+  const s = el("div", "stat " + (cls || ""));
+  const v = el("div", "v", String(value));
+  if (total != null) v.append(el("small", null, " / " + total));
+  s.append(el("div", "k", label), v);
+  return s;
+}
+
+function render(d) {
+  const sum = d.summary, f = d.fpp;
+  $("title").textContent = d.show_name || "Show Control";
+  document.title = d.show_name || "Show Control";
+  $("updated").textContent = "Updated " + clock(d.updated) + (d.sun ? (d.sun === "down" ? " · after sunset" : " · daytime") : "");
+  $("pill").className = "pill " + sum.level;
+  $("pilltext").textContent = sum.level === "ok" ? "All good" : sum.level === "warn" ? "Heads up" : "Problem";
+
+  const al = $("alerts"); al.replaceChildren();
+  for (const p of sum.problems) al.append(el("div", "alert" + (sum.level === "bad" ? "" : " w"), p));
+
+  // now playing
+  const playing = f.online && f.status === "playing";
+  $("hero").className = "panel hero" + (playing ? "" : f.online ? " idle" : " off");
+  const eb = $("eyebrow"); eb.replaceChildren();
+  if (playing) { const eq = el("span", "eq"); eq.append(el("i"), el("i"), el("i")); eb.append(eq, document.createTextNode(" Now playing")); }
+  else eb.textContent = f.online ? "Show " + (f.status || "idle") : "FPP offline";
+  $("song").textContent = playing ? (f.sequence || f.song || "Playing").replace(/\.fseq$/i, "")
+    : f.online ? "Waiting for showtime" : "Can't reach FPP";
+  $("songsub").textContent = playing ? (f.playlist ? "Playlist · " + f.playlist : "")
+    : f.next_playlist ? "Next: " + f.next_playlist + (f.next_start ? " · " + f.next_start : "") : "";
+  const ch = $("chips"); ch.replaceChildren();
+  for (const [k, v] of Object.entries(f.sensors || {})) {
+    const c = el("span", "chip", k); c.append(el("b", null, fmtSensor(k, v, (f.sensor_types || {})[k]))); ch.append(c);
+  }
+  if (f.volume != null) { const c = el("span", "chip", "Volume"); c.append(el("b", null, f.volume + "%")); ch.append(c); }
+  const cd = $("countdown"); cd.replaceChildren();
+  if (playing && f.time_remaining) cd.append(el("div", "big", f.time_remaining), el("div", "lbl", "left in song"));
+  const ac = $("actions"); ac.replaceChildren();
+  for (const p of (d.quick_playlists || [])) {
+    if (playing && low(f.playlist) === low(p)) continue;
+    const b = el("button", "primary", "▶  " + p);
+    b.addEventListener("click", () => { ask(`Start ${p}?`, null, false, () => post("api/fpp", { command: "Start Playlist", args: [p, "false", "false"] })); });
+    ac.append(b);
+  }
+  if (playing) {
+    const g = el("button", "danger", "Stop after song");
+    g.addEventListener("click", () => { ask("Stop the show after this song?", null, true, () => post("api/fpp", { command: "Stop Gracefully" })); });
+    const n = el("button", "danger", "Stop now");
+    n.addEventListener("click", () => { ask("Stop the show right now?", null, true, () => post("api/fpp", { command: "Stop Now" })); });
+    ac.append(g, n);
+  }
+
+  // stats
+  const devs = Object.entries(d.devices);
+  const gear = devs.filter(([, x]) => x.group === "Show gear");
+  const gearOn = gear.filter(([, x]) => x.online && low(x.state) === "on").length;
+  const garage = devs.find(([, x]) => x.kind === "garage");
+  const st = $("stats"); st.replaceChildren();
+  st.append(stat("Controllers online", sum.controllers_up, sum.controllers_total,
+    sum.controllers_up === sum.controllers_total ? "good" : "badv"));
+  if (gear.length) st.append(stat("Show gear on", gearOn, gear.length, gearOn === gear.length ? "good" : "warnv"));
+  if (garage) { const gs = low(garage[1].state); st.append(stat("Garage", gs ? gs[0].toUpperCase() + gs.slice(1) : "?", null, gs === "closed" ? "good" : "warnv")); }
+  const temps = Object.entries(f.sensors || {}).filter(([k]) => /temp/i.test(k) || low((f.sensor_types || {})[k]).startsWith("temp"))
+    .map(([, v]) => parseFloat(v)).filter((n) => !isNaN(n));
+  if (temps.length) { const hi = Math.max(...temps); st.append(stat("Hottest temp", hi.toFixed(1) + "°C", null, hi > 70 ? "warnv" : "")); }
+
+
+  // devices
+  const dv = $("devices"); dv.replaceChildren();
+  if (!devs.length) dv.append(el("div", "empty", "No devices set up yet."));
+  const groups = {};
+  for (const [name, dev] of devs) (groups[dev.group || "Around the house"] ??= []).push([name, dev]);
+  for (const [gname, items] of Object.entries(groups)) {
+    const bad = items.filter(([, x]) => !x.online || (gname === "Show gear" && low(x.state) === "off")).length;
+    const on = items.filter(([, x]) => x.online && isOn(x.state)).length;
+    const head = el("div", "grp"); head.append(el("span", "g", gname));
+    if (gname === "Show gear") head.append(el("span", "gs" + (bad ? " warn" : ""), bad ? `${bad} need${bad === 1 ? "s" : ""} attention` : "all on"));
+    else if (gname === "Lights") head.append(el("span", "gs", `${on} of ${items.length} on`));
+    dv.append(head);
+    if (gname === "Show gear") {
+      // sub-group by type: power, network, audio, cooling, other
+      const order = ["power", "network", "radio", "fan"];
+      const label = { power: "Power", network: "Network", radio: "Audio", fan: "Cooling" };
+      const byType = {};
+      for (const it of items) (byType[order.includes(it[1].kind) ? it[1].kind : "other"] ??= []).push(it);
+      for (const k of [...order, "other"]) {
+        if (!byType[k]) continue;
+        dv.append(el("div", "sublbl", (label[k] || "Other") + (byType[k].length > 1 ? " · " + byType[k].length : "")));
+        const box = el("div", "devs"); dv.append(box);
+        for (const [name, dev] of byType[k]) box.append(devTile(name, dev));
+      }
+      continue;
+    }
+    const box = el("div", "devs"); dv.append(box);
+    for (const [name, dev] of items) box.append(dev.kind === "garage" ? garageTile(name, dev) : devTile(name, dev));
+  }
+
+  // controllers
+  const cs = $("controllers"); cs.replaceChildren();
+  const ctrls = Object.entries(d.controllers).sort((a, b) => (a[1].online - b[1].online) || a[0].localeCompare(b[0]));
+  $("ctrlmeta").textContent = `${sum.controllers_up} of ${sum.controllers_total} online`;
+  if (!ctrls.length) cs.append(el("div", "empty", "No controllers set up yet."));
+  for (const [name, c] of ctrls) {
+    const box = el("div", "ctrl" + (c.online ? "" : " down"));
+    const n = el("div", "n"); n.append(el("span", "dot " + (c.online ? "on" : "off")), el("span", null, name));
+    box.append(n, el("div", "m", [c.host, c.model].filter(Boolean).join(" · ")),
+      el("div", "s", c.online ? "Online · " + ago(c.since) : (c.health === "unresponsive" ? "FPP not responding · " : "Offline since ") + clock(c.since)));
+    if (c.online && c.serial_problem) { box.classList.add("warn"); box.append(el("div", "sp", "⚠ " + c.serial_problem)); }
+    const tools = el("div", "tools");
+    if (c.fpp) {
+      const r = el("button", "cyc", "↻ Reboot");
+      r.title = "Reboot (asks FPP to restart)";
+      r.addEventListener("click", () => { ask(`Reboot ${name}? FPP on it restarts, which takes about a minute.`, "Reboot", true, () => post("api/reboot", { name })); });
+      tools.append(r);
+    }
+    if (c.plug) {
+      const b = el("button", "cyc", "⏻ Power");
+      b.title = "Power cycle (" + c.plug.replace("switch.", "") + (c.plug_state ? ", " + c.plug_state : "") + ")";
+      b.addEventListener("click", () => { ask(`Power-cycle ${name}? Its plug turns off for a few seconds, then back on.`, "Power-cycle", true, () => post("api/power-cycle", { name })); });
+      tools.append(b);
+    }
+    if (tools.children.length) box.append(tools);
+    cs.append(box);
+  }
+
+  // automations
+  const rs = $("rules"); rs.replaceChildren();
+  const rules = Object.entries(d.rules);
+  const active = rules.filter(([, r]) => r.enabled).length;
+  const lastRun = rules.reduce((m, [, r]) => Math.max(m, r.last_fired || 0), 0);
+  $("rulesmeta").textContent = `${active} on` + (rules.length - active ? ` · ${rules.length - active} paused` : "") + (lastRun ? ` · last ran ${ago(lastRun)} ago` : "");
+  if (!rules.length) rs.append(el("div", "empty", "No automations yet."));
+  for (const [name, r] of rules) {
+    const row = el("div", "rule" + (r.enabled ? "" : " paused"));
+    const txt = el("div", "rt"); txt.append(el("div", "rn", name));
+    txt.append(el("div", "rd", (r.description ? r.description + " · " : "") + (r.fire_count ? `ran ${r.fire_count}× · last ${ago(r.last_fired)} ago` : "hasn't run yet")));
+    const sw = el("label", "switch"); const inp = el("input"); inp.type = "checkbox"; inp.checked = r.enabled;
+    inp.addEventListener("change", () => post("api/rule", { name, enabled: inp.checked }));
+    sw.append(inp, el("span"));
+    row.append(txt, sw); rs.append(row);
+  }
+
+  // activity
+  const ev = $("events"); ev.replaceChildren();
+  $("eventsmeta").textContent = d.events.length ? clock(d.events[0].t) + " · " + d.events[0].text : "";
+  for (const e of d.events) {
+    const row = el("div", "ev");
+    row.append(el("span", "t", clock(e.t)), el("span", "k " + e.kind, e.kind), el("span", null, e.text));
+    ev.append(row);
+  }
+}
+
+function devTile(name, dev) {
+  const state = low(dev.state);
+  const on = dev.online && isOn(state);
+  const problem = !dev.online || (dev.group === "Show gear" && state === "off");
+  const t = el("div", "dev" + (on ? " onstate" : " offstate") + (problem ? " problem" : ""));
+  const txt = el("div", "txt");
+  txt.append(el("div", "nm", name),
+    el("div", "stt", (!dev.online ? (state === "not found" ? "Not found" : "Unreachable") : (dev.state ?? "unknown")) + (dev.note ? " · " + dev.note : "")));
+  t.append(el("div", "ic", icons[dev.kind] || icons.other), txt);
+  if (dev.switchable && dev.online) {
+    t.classList.add("tap");
+    t.title = "Tap to turn " + (on ? "off" : "on");
+    t.addEventListener("click", () => { const next = on ? "off" : "on"; ask(`Turn ${name} ${next}?`, `Turn ${next}`, next === "off", () => post("api/device", { name, set: next })); });
+  }
+  return t;
+}
+
+function garageTile(name, dev) {
+  const st = low(dev.state);
+  const moving = st === "opening" || st === "closing";
+  const isOpen = st === "open" || st === "opening";
+  const t = el("div", "dev garage" + (isOpen ? " isopen" : st === "closed" ? " isclosed" : ""));
+  const txt = el("div", "txt");
+  txt.append(el("div", "nm", name),
+    el("div", "stt", (dev.online ? (dev.state ?? "unknown") : "Unreachable") + " · " + ago(dev.since)));
+  t.append(garageIcon(dev.state), txt);
+  if (dev.switchable && dev.online) {
+    const b = el("button", isOpen ? "close" : "open", moving ? (st === "opening" ? "Opening…" : "Closing…") : (isOpen ? "Close" : "Open"));
+    b.disabled = moving;
+    b.addEventListener("click", () => { ask(`${isOpen ? "Close" : "Open"} the ${name.toLowerCase()}?`, isOpen ? "Close" : "Open", true, () => post("api/device", { name, set: isOpen ? "closed" : "open" })); });
+    t.append(b);
+  } else t.append(el("span"));
+  return t;
+}
+
+// ---- cameras ----
+let camKey = "", liveEntity = null;
+const qs = () => location.search ? location.search + "&" : "?";
+function camUrl(entity) { return "api/camera/" + encodeURIComponent(entity) + qs() + "t=" + Date.now(); }
+function renderCams(cams) {
+  $("campanel").hidden = !cams.length;
+  $("cammeta").textContent = cams.length ? "Tap one for live view" : "";
+  const key = cams.map((c) => c.entity).join(",");
+  if (key === camKey) return;
+  camKey = key;
+  const box = $("cams"); box.replaceChildren();
+  for (const c of cams) {
+    const tile = el("div", "cam"); tile.dataset.entity = c.entity;
+    const img = el("img"); img.alt = c.name;
+    const lab = el("div", "cl"); lab.append(el("span", null, c.name), el("span", "ts", ""));
+    if (c.live_only) {
+      tile.classList.add("liveonly"); tile.dataset.live = "1";
+      const ph = el("div", "ph"); ph.append(el("div", "phi", "📹"), el("div", null, "Live view only"), el("div", "phs", c.ha_link ? "Tap to watch live in Home Assistant" : "Watch it in the Home Assistant app"));
+      tile.replaceChildren(ph, lab);
+      tile.addEventListener("click", () => openInHA(c));
+    } else {
+      tile.append(img, lab);
+      tile.addEventListener("click", () => openLive(c));
+    }
+    box.append(tile);
+  }
+  refreshCams();
+}
+function refreshCams() {
+  if (document.hidden || !$("modal").hidden) return;
+  for (const tile of document.querySelectorAll(".cam")) {
+    if (tile.dataset.live) continue;
+    const img = tile.querySelector("img");
+    const next = new Image();
+    next.onload = () => { img.src = next.src; tile.classList.remove("err"); tile.querySelector(".ts").textContent = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }); };
+    next.onerror = () => { if (!img.getAttribute("src")) tile.classList.add("err"); };
+    next.src = camUrl(tile.dataset.entity);
+  }
+}
+function openInHA(c) {
+  // Inside Home Assistant's sidebar panel: open HA's own camera popup, which plays the live stream
+  try {
+    const ha = window.top !== window && window.top.document.querySelector("home-assistant");
+    if (ha) { ha.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: c.entity }, bubbles: true, composed: true })); return; }
+  } catch (e) { /* not inside Home Assistant */ }
+  if (c.ha_link) location.href = c.ha_link;
+}
+function openLive(c) {
+  liveEntity = c.entity;
+  $("mtitle").textContent = c.name;
+  $("mimg").src = "api/camera-stream/" + encodeURIComponent(c.entity) + location.search;
+  $("modal").hidden = false;
+}
+function closeLive() { $("mimg").removeAttribute("src"); $("modal").hidden = true; liveEntity = null; refreshCams(); }
+$("mclose").addEventListener("click", closeLive);
+$("modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeLive(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("modal").hidden) closeLive(); });
+// If the camera can't stream, fall back to a snapshot every 2 seconds
+$("mimg").addEventListener("error", () => { if (liveEntity && !$("mimg").src.includes("api/camera/")) $("mimg").src = camUrl(liveEntity); });
+setInterval(() => { if (liveEntity && $("mimg").src.includes("api/camera/")) $("mimg").src = camUrl(liveEntity); }, 2000);
+setInterval(refreshCams, 10000);
+
+// ---- show nights ----
+let nights = [], nightSel = null, nightKey = "";
+function fmtDay(day) {
+  const d = new Date(day + "T12:00:00");
+  return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+}
+function fmtTime(t) { return new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
+function renderNights(list) {
+  $("nightpanel").hidden = !list.length;
+  const key = JSON.stringify(list);
+  if (key === nightKey) return;
+  nightKey = key; nights = list;
+  const pick = $("nightpick"); pick.replaceChildren();
+  list.forEach((n, i) => {
+    const o = document.createElement("option"); o.value = n.day;
+    o.textContent = (i === 0 ? "Latest · " : "") + fmtDay(n.day) + (n.clean === false ? " ⚠" : "");
+    pick.append(o);
+  });
+  if (!nightSel || !list.some((n) => n.day === nightSel)) nightSel = list[0] && list[0].day;
+  pick.value = nightSel;
+  showNight();
+}
+function checkBlock(title, c) {
+  const b = el("div", "nchk " + (c.ok ? "ok" : "bad"));
+  b.append(el("div", "nct", (c.ok ? "✓ " : "⚠ ") + title + (c.t ? " · " + fmtTime(c.t) : "")));
+  for (const it of c.items || []) b.append(el("div", "nci", it));
+  return b;
+}
+function weekBlock(w) {
+  const b = el("div", "week");
+  const fmt = (x) => new Date(x + "T12:00:00").toLocaleDateString([], { month: "short", day: "numeric" });
+  b.append(el("div", "wkt", `This week · ${fmt(w.from)} – ${fmt(w.to)}`));
+  const row = el("div", "wkr");
+  const cell = (v, k) => { const c = el("div", "wkc"); c.append(el("div", "wkv", String(v)), el("div", "wkk", k)); return c; };
+  row.append(cell(w.shows, "shows"), cell(w.hours + "h", "on air"), cell(w.songs, "songs"),
+             cell(w.picks, "viewer requests"), cell(`${w.clean}/${w.shows}`, "clean nights"));
+  b.append(row);
+  // tiny bar chart of songs per night
+  if (w.nights && w.nights.length) {
+    const max = Math.max(...w.nights.map((n) => n.songs), 1);
+    const bars = el("div", "wkbars");
+    for (const n of w.nights) {
+      const col = el("div", "wkb"); col.title = `${fmt(n.day)}: ${n.songs} songs, ${n.picks} requests`;
+      const bar = el("div", "wkbar" + (n.clean === false ? " warn" : "")); bar.style.height = Math.max(6, Math.round(48 * n.songs / max)) + "px";
+      col.append(bar, el("div", "wkbl", new Date(n.day + "T12:00:00").toLocaleDateString([], { weekday: "narrow" })));
+      bars.append(col);
+    }
+    b.append(bars);
+  }
+  const extras = [];
+  if (w.top_requests && w.top_requests.length) extras.push("Most requested: " + w.top_requests.slice(0, 3).map(([k, v]) => `${k} ×${v}`).join(", "));
+  const tl = (o) => Object.entries(o || {}).map(([k, v]) => v > 1 ? `${k} ×${v}` : k).join(", ");
+  if (Object.keys(w.drops || {}).length) extras.push("Drops: " + tl(w.drops));
+  if (Object.keys(w.cycles || {}).length) extras.push("Power cycles: " + tl(w.cycles));
+  for (const x of extras) b.append(el("div", "wkx", x));
+  return b;
+}
+let lastWeek = null;
+// ---- Remote Falcon panel ----
+let rfView = "today", rfData = null, rfKey = "", rfRange = null, rfFetchAt = 0, rfBusy = false;
+const isoDay = (d) => d.toISOString().slice(0, 10);
+function showDayNow() { return isoDay(new Date(Date.now() - 12 * 3600 * 1000 - new Date().getTimezoneOffset() * 60000)); }
+function rangeFor(view) {
+  const today = showDayNow(), t = new Date(today + "T12:00:00Z");
+  if (view === "week") return [isoDay(new Date(t - 6 * 86400000)), today];
+  if (view === "month") return [today.slice(0, 8) + "01", today];
+  if (view === "custom") return [$("rffrom").value || today, $("rfto").value || today];
+  return [today, today];
+}
+async function fetchRange(force) {
+  if (rfView === "today" || rfBusy) return;
+  const [a, b] = rangeFor(rfView);
+  if (!force && rfRange && rfRange.from === a && rfRange.to === b && Date.now() - rfFetchAt < 60000) return;
+  rfBusy = true;
+  try {
+    const r = await fetch(`api/requests${qs()}from=${a}&to=${b}`, { cache: "no-store" });
+    if (r.ok) { rfRange = await r.json(); rfFetchAt = Date.now(); rfKey = ""; if (rfData) renderRF(rfData); }
+  } catch (e) { /* try again on the next refresh */ } finally { rfBusy = false; }
+}
+function renderRF(d) {
+  const show = !!(d.rf_today || d.rf_ok || (d.week && d.week.picks) || (d.nights || []).some((n) => n.rf));
+  $("rfpanel").hidden = !show;
+  if (!show) return;
+  rfData = d;
+  if (rfView !== "today") fetchRange(false);
+  const rt = d.rf_today || { picks: 0, songs: {}, recent: [] };
+  const src = rfView === "today" ? null : rfRange;
+  const key = JSON.stringify([rfView, rfView === "today" ? rt : src]);
+  if (key === rfKey) return;
+  rfKey = key;
+  const voting = (src ? src.mode : rt.mode) === "voting";
+  const noun = voting ? "vote winners" : "viewer requests";
+  const fmt = (x) => new Date(x + "T12:00:00").toLocaleDateString([], { month: "short", day: "numeric" });
+  let total, rows;
+  if (rfView === "today") {
+    total = rt.picks || 0;
+    rows = Object.entries(rt.songs || {}).sort((a, b) => b[1] - a[1]);
+    $("rfl").textContent = noun + " today";
+  } else if (!src) {
+    $("rfl").textContent = "Loading…"; $("rfbars").replaceChildren(); $("rflast").replaceChildren(); return;
+  } else {
+    total = src.picks; rows = src.songs;
+    const label = rfView === "week" ? "in the last 7 days" : rfView === "month" ? "this month"
+      : (src.from === src.to ? "on " + fmt(src.from) : `${fmt(src.from)} – ${fmt(src.to)}`);
+    $("rfl").textContent = `${noun} ${label}`;
+  }
+  animateNumber($("rfn"), total);
+  const last = $("rflast"); last.replaceChildren();
+  if (rfView === "today" && rt.recent && rt.recent.length) {
+    last.append(el("div", "rfk", "Latest request"), el("div", "rfsong", rt.recent[0].song),
+      el("div", "rfk2", new Date(rt.recent[0].t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })));
+  } else if (src && src.shows) {
+    const best = src.nights.reduce((a, b) => (b.picks > a.picks ? b : a), src.nights[0]);
+    last.append(el("div", "rfk", "Per show"), el("div", "rfsong", (src.picks / src.shows).toFixed(1)),
+      el("div", "rfk2", `${src.shows} show${src.shows === 1 ? "" : "s"} · busiest ${fmt(best.day)} (${best.picks})`));
+  }
+  const box = $("rfbars"); box.replaceChildren();
+  if (!rows.length) { box.append(el("div", "empty", rfView === "today" ? "No requests yet tonight. They'll show up here as viewers pick songs." : "No requests saved for these dates.")); return; }
+  const max = rows[0][1];
+  rows.slice(0, 12).forEach(([song, n], i) => {
+    const r = el("div", "rfrow" + (i === 0 ? " top" : ""));
+    const lab = el("div", "rfname"); lab.append(el("span", "rfrank", String(i + 1)), el("span", null, song));
+    const track = el("div", "rftrack"); const bar = el("div", "rfbar"); track.append(bar);
+    r.append(lab, track, el("div", "rfcount", String(n)));
+    box.append(r);
+    requestAnimationFrame(() => { bar.style.width = Math.max(4, (100 * n) / max) + "%"; });
+  });
+  if (rows.length > 12) box.append(el("div", "rfmore", `+ ${rows.length - 12} more songs`));
+}
+function animateNumber(node, to) {
+  const from = parseInt(node.textContent) || 0;
+  if (from === to) { node.textContent = String(to); return; }
+  const t0 = performance.now(), dur = 600;
+  const step = (t) => { const k = Math.max(0, Math.min(1, (t - t0) / dur)); node.textContent = String(Math.round(from + (to - from) * (1 - Math.pow(1 - k, 3)))); if (k < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+document.addEventListener("DOMContentLoaded", () => {
+  const today = showDayNow();
+  $("rffrom").value = today.slice(0, 8) + "01"; $("rfto").value = today; $("rfto").max = today; $("rffrom").max = today;
+  for (const b of document.querySelectorAll("#rfseg button")) b.addEventListener("click", () => {
+    rfView = b.dataset.v; rfRange = null; rfKey = "";
+    for (const x of document.querySelectorAll("#rfseg button")) x.classList.toggle("on", x === b);
+    $("rfrange").hidden = rfView !== "custom";
+    if (rfData) renderRF(rfData);
+    fetchRange(true);
+  });
+  for (const id of ["rffrom", "rfto"]) $(id).addEventListener("change", () => { rfRange = null; rfKey = ""; if (rfData) renderRF(rfData); fetchRange(true); });
+});
+function showNight() {
+  const n = nights.find((x) => x.day === nightSel); const box = $("nightbody"); box.replaceChildren();
+  if (lastWeek && lastWeek.shows) box.append(weekBlock(lastWeek));
+  if (!n) return;
+  const head = el("div", "nhead");
+  head.append(el("div", "nday", fmtDay(n.day) + (n.playlist ? " · " + n.playlist : "")));
+  const facts = [];
+  if (n.start) facts.push(fmtTime(n.start) + " – " + fmtTime(n.end));
+  if (n.duration) facts.push(n.duration);
+  if (n.songs) facts.push(n.songs + " song" + (n.songs === 1 ? "" : "s"));
+  head.append(el("div", "nfacts", facts.join(" · ") || "Show still running or summary not sent yet"));
+  if (n.clean !== undefined) head.append(el("span", "nbadge " + (n.clean ? "ok" : "warn"), n.clean ? "Clean night" : "Had problems"));
+  box.append(head);
+  const grid = el("div", "ngrid");
+  if (n.pre) grid.append(checkBlock("Pre-show check", n.pre));
+  if (n.post) grid.append(checkBlock("Post-show check", n.post));
+  if (grid.children.length) box.append(grid);
+  if (n.rf && n.rf.picks) {
+    const top = Object.entries(n.rf.songs || {}).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const r = el("div", "nrf");
+    r.append(el("div", "nct", `🎄 ${n.rf.picks} ${n.rf.mode === "voting" ? "vote winners" : "viewer requests"}`));
+    for (const [k, v] of top) { const row = el("div", "nrr"); row.append(el("span", null, k), el("span", "nrc", "×" + v)); r.append(row); }
+    box.append(r);
+  }
+  if (n.lines && n.lines.length) {
+    const ul = el("ul", "nlines");
+    for (const l of n.lines) ul.append(el("li", null, l));
+    box.append(ul);
+  }
+  if (n.timeline && n.timeline.length) {
+    const d = document.createElement("details"); d.className = "ntl";
+    d.append(el("summary", null, `Timeline (${n.timeline.length} events)`));
+    for (const e of n.timeline) { const r = el("div", "ntr"); r.append(el("span", "ntt", fmtTime(e.t)), el("span", null, e.text)); d.append(r); }
+    box.append(d);
+  }
+}
+document.addEventListener("DOMContentLoaded", () => $("nightpick").addEventListener("change", (e) => { nightSel = e.target.value; showNight(); }));
+
+let lastOk = 0;
+async function refresh() {
+  try {
+    const r = await fetch("api/status" + location.search, { cache: "no-store" });
+    const data = await r.json();
+    lastWeek = data.week || null;
+    render(data); renderRF(data); renderCams(data.cameras || []); renderNights(data.nights || []); lastOk = Date.now();
+  } catch (e) {
+    $("updated").replaceChildren(el("span", "stale", "Can't reach Show Control"));
+  }
+}
+refresh();
+setInterval(refresh, 5000);
+setInterval(() => { if (lastOk && Date.now() - lastOk > 20000) $("updated").replaceChildren(el("span", "stale", "Data is stale · last update " + new Date(lastOk).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))); }, 5000);
+</script>
+</body>
+</html>

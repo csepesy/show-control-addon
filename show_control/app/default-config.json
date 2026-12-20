@@ -1,0 +1,320 @@
+{
+  "show_name": "My Light Show",
+  "port": 8088,
+  "poll_seconds": 10,
+  "offline_after_misses": 2,
+  "dashboard_password": "",
+  "fpp": {
+    "host": "192.168.4.200"
+  },
+  "discover_from_fpp": false,
+  "quick_playlists": [
+    "Christmas 2026"
+  ],
+  "controllers": [
+    {
+      "name": "K8-B",
+      "host": "192.168.4.200",
+      "model": "Kulp K8-B \u00b7 FPP player",
+      "check": "ping",
+      "fpp": true
+    },
+    {
+      "name": "K8-PB2",
+      "host": "192.168.4.202",
+      "model": "Kulp K8-PB \u00b7 remote",
+      "check": "ping",
+      "fpp": true
+    },
+    {
+      "name": "K4",
+      "host": "192.168.4.201",
+      "model": "Kulp K4 \u00b7 remote",
+      "check": "ping",
+      "fpp": true
+    },
+    {
+      "name": "K8-PB Megatree",
+      "host": "192.168.4.205",
+      "model": "Kulp K8-PB \u00b7 remote",
+      "check": "ping",
+      "fpp": true
+    },
+    {
+      "name": "FPP Projector",
+      "host": "192.168.4.207",
+      "model": "FPP \u00b7 remote",
+      "check": "ping",
+      "fpp": true
+    },
+    {
+      "name": "K8-B3",
+      "host": "192.168.4.208",
+      "model": "Kulp K8-B \u00b7 remote",
+      "check": "ping",
+      "fpp": true
+    }
+  ],
+  "power_cycle": {
+    "enabled": true,
+    "auto_match_plugs": true,
+    "only_while_playing": true,
+    "after_seconds": 120,
+    "off_seconds": 15,
+    "cooldown_minutes": 30,
+    "skip": [],
+    "soft_reboot_first": true,
+    "soft_reboot_wait_seconds": 120
+  },
+  "home_assistant": {
+    "url": "http://192.168.4.56:8123",
+    "token": ""
+  },
+  "devices": [
+    {
+      "name": "Garage Door",
+      "kind": "garage",
+      "entity": "cover.garage_door",
+      "group": "Around the house"
+    },
+    {
+      "name": "FM Transmitter",
+      "kind": "radio",
+      "match": "FM Transmitter",
+      "group": "Show gear"
+    },
+    {
+      "name": "Basement Internet Switch",
+      "kind": "network",
+      "match": "Basement Internet Switch",
+      "group": "Show gear"
+    },
+    {
+      "name": "House Left",
+      "kind": "power",
+      "match": "House Left",
+      "group": "Show gear",
+      "note": "feeds K8-PB2"
+    },
+    {
+      "name": "Outside Eero Extender",
+      "kind": "network",
+      "match": "Outside Eero Extender",
+      "group": "Show gear"
+    },
+    {
+      "name": "Projector Box Fans",
+      "kind": "fan",
+      "match": "Projector Box Fans",
+      "group": "Show gear"
+    },
+    {
+      "name": "Show Router",
+      "kind": "network",
+      "match": "Show Router",
+      "group": "Show gear"
+    },
+    {
+      "name": "Driveway Left Projector",
+      "kind": "power",
+      "match": "Driveway Left Projector",
+      "group": "Show gear"
+    },
+    {
+      "name": "Driveway Right Megatree",
+      "kind": "power",
+      "match": "Driveway Right Megatree",
+      "group": "Show gear"
+    },
+    {
+      "name": "Front Porch Lights",
+      "kind": "light",
+      "entity": "switch.front_porch_lights",
+      "group": "Lights"
+    },
+    {
+      "name": "Driveway Lights",
+      "kind": "light",
+      "entity": "switch.driveway_lights",
+      "group": "Lights"
+    },
+    {
+      "name": "Sign Spotlight",
+      "kind": "light",
+      "match": "Sign Spotlight",
+      "group": "Lights"
+    },
+    {
+      "name": "Single Bulb",
+      "kind": "light",
+      "match": "Single Bulb",
+      "group": "Lights"
+    },
+    {
+      "name": "Walmart Tree",
+      "kind": "light",
+      "match": "Walmart Tree",
+      "group": "Lights"
+    }
+  ],
+  "notify": {
+    "ha_notify_service": "notify.mobile_app_chris_iphone"
+  },
+  "rules": [
+    {
+      "name": "Controller down during the show",
+      "description": "Push alert if any controller is offline for 1 minute while playing",
+      "when": {
+        "controller": "any",
+        "is": "offline"
+      },
+      "for_seconds": 60,
+      "only_if": {
+        "fpp": "playing"
+      },
+      "do": [
+        {
+          "notify": "{controller} has been offline for a minute ({time})",
+          "title": "Controller offline"
+        }
+      ],
+      "when_cleared": [
+        {
+          "notify": "Controllers are all back online"
+        }
+      ],
+      "repeat_minutes": 15
+    },
+    {
+      "name": "Show gear off during the show",
+      "description": "Alert if the FM transmitter, router, fans or other show gear is off or unreachable for 1 minute while playing",
+      "when": {
+        "device": "any",
+        "group": "Show gear",
+        "is": [
+          "off",
+          "unavailable"
+        ]
+      },
+      "for_seconds": 60,
+      "only_if": {
+        "playlist": "any"
+      },
+      "repeat_minutes": 30,
+      "do": [
+        {
+          "notify": "{detail} while the show is playing",
+          "title": "Show gear problem",
+          "priority": "high"
+        }
+      ],
+      "when_cleared": [
+        {
+          "notify": "Show gear is all back on"
+        }
+      ]
+    },
+    {
+      "name": "Lots of controllers down",
+      "description": "3+ controllers gone usually means power or network. Stop the show.",
+      "when": {
+        "controllers_offline_at_least": 3
+      },
+      "for_seconds": 30,
+      "only_if": {
+        "fpp": "playing"
+      },
+      "do": [
+        {
+          "fpp_command": "Stop Gracefully"
+        },
+        {
+          "notify": "{count} controllers offline ({controller}). Stopped the show.",
+          "priority": "high"
+        }
+      ]
+    },
+    {
+      "name": "Garage left open after sunset",
+      "when": {
+        "device": "Garage Door",
+        "is": "open"
+      },
+      "for_seconds": 300,
+      "only_if": {
+        "sun": "down"
+      },
+      "do": [
+        {
+          "notify": "Garage door has been open 5 minutes and the show is on",
+          "title": "Garage open"
+        }
+      ],
+      "description": "Alert if the garage door is open 5 minutes any time after sunset"
+    },
+    {
+      "name": "FPP went offline",
+      "when": {
+        "fpp": "offline"
+      },
+      "for_seconds": 60,
+      "do": [
+        {
+          "notify": "FPP has stopped responding",
+          "priority": "high"
+        }
+      ],
+      "when_cleared": [
+        {
+          "notify": "FPP is back"
+        }
+      ]
+    },
+    {
+      "name": "FPP running hot",
+      "when": {
+        "sensor": "CPU",
+        "above": 70
+      },
+      "for_seconds": 120,
+      "cooldown_minutes": 60,
+      "do": [
+        {
+          "notify": "FPP CPU is at {value}\u00b0"
+        }
+      ]
+    }
+  ],
+  "show_night": {
+    "pre_show_check": true,
+    "pre_show_delay_seconds": 60,
+    "pre_show_notify_if_ok": true,
+    "summary": true,
+    "end_after_seconds": 180,
+    "post_show_check": true,
+    "post_show_delay_seconds": 600,
+    "post_show_lights_on": [
+      "Front Porch Lights",
+      "Driveway Lights"
+    ],
+    "playlists": [
+      "Christmas 2026"
+    ]
+  },
+  "hide_cameras": [
+    "backyard"
+  ],
+  "live_only_cameras": [
+    "front door"
+  ],
+  "serial_checks": [
+    {
+      "controller": "FPP Projector",
+      "device": "ttyUSB0",
+      "plugin_match": "projector",
+      "setting": "DEVICE",
+      "after_boot_seconds": 60,
+      "recheck_minutes": 10
+    }
+  ]
+}
