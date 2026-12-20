@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.34"
+VERSION = "1.35"
 
 
 # --------------------------------------------------------------------------
@@ -1635,9 +1635,10 @@ class Monitor:
             if nc.get("summary", True) and not any(x.get("day") == self.show_day(n0["start"]) and x.get("lines")
                                                    for x in self.st.nights):
                 threading.Thread(target=self.safe_summary, args=(n0, n0.get("last_t")), daemon=True).start()
-        # Only the real show counts: a test sequence or another playlist doesn't start (or keep going) a show night
-        if playing and show_lists and norm(f.get("playlist")) not in show_lists:
-            if self.night is None and self.ignored_play != f.get("playlist"):
+        # Only the real show playlist STARTS a show night. Once it's going, anything FPP plays
+        # (Remote Falcon requests run as their own playlists) keeps it going; only idle/off ends it.
+        if playing and self.night is None and show_lists and norm(f.get("playlist")) not in show_lists:
+            if self.ignored_play != f.get("playlist"):
                 self.ignored_play = f.get("playlist")
                 self.st.event("show", f"Not treating '{f.get('playlist') or f.get('sequence') or 'test'}' as the show "
                                       f"(no pre-show check or summary)")
@@ -1648,6 +1649,17 @@ class Monitor:
             if n is None:
                 n = self.night = {"start": t, "first_seq": seq, "last_seq": seq, "songs": 1 if seq else 0,
                                   "checked": False, "idle_since": None, "playlist": f.get("playlist", "")}
+                self.post_due = None
+                with self.st.lock:   # same show day already summarized (ended early by mistake)? carry on from it
+                    rec = next((r for r in self.st.nights if r.get("day") == self.show_day() and r.get("start")), None)
+                if rec and rec["start"] < t:
+                    n["start"] = rec["start"]
+                    n["songs"] += int(rec.get("songs") or 0)
+                    if rec.get("rf"):
+                        n["rfp"] = {"picks": rec["rf"].get("picks", 0), "songs": dict(rec["rf"].get("songs") or {}),
+                                    "hours": dict(rec["rf"].get("hours") or {}), "mode": rec["rf"].get("mode"),
+                                    "last": None, "prime": True}
+                    n["checked"] = True
                 self.st.event("show", f"Show started: {n['playlist'] or 'playlist'}")
                 self.save_night(n)
             n["idle_since"] = None
@@ -1682,6 +1694,9 @@ class Monitor:
             # FPP is idle (or the player itself was switched off): the show is over once it stays that way
             if n["idle_since"] is None:
                 n["idle_since"] = t
+            end_ts = f.get("scheduled_end_ts")
+            if f.get("online") and end_ts and t < end_ts and norm(f.get("status")) not in ("idle", "stopped"):
+                n["idle_since"] = t   # still inside the scheduled show (e.g. paused between items)
             elif t - n["idle_since"] >= float(nc.get("end_after_seconds", 180)):
                 self.night = None
                 self.save_night(None)
@@ -1723,6 +1738,8 @@ class Monitor:
         except (TypeError, ValueError):
             at = 0
         # FPP's clock may differ from ours a little; count anything since shortly before the show started
+        if rf.pop("prime", False):   # carried over from earlier tonight: don't recount the last pick
+            rf["last"] = key
         if ins.get("ok") and ins.get("sequence") and key != rf["last"] and at >= n["start"] - 120:
             name = re.sub(r"\.fseq$", "", str(ins["sequence"]), flags=re.I)
             if self.rf_excluded(name):
