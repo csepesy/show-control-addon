@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.52"
+VERSION = "1.53"
 
 
 # --------------------------------------------------------------------------
@@ -1648,6 +1648,8 @@ class Monitor:
     def migrate_rules(self):
         """Older configs alerted about the garage any time the sun was down (even at 7 AM).
         Limit that rule to show hours: sunset until tonight's show ends. Also add the front door."""
+        if self.cfg.get("show_name", "My Light Show") == "My Light Show":   # Chris's show name (2026-12-21)
+            self.cfg["show_name"] = "Lights In The Canyon"
         self.cfg.setdefault("show_night", {}).setdefault(
             "usual_start", {"time": "17:01", "days": ["Sun", "Mon", "Tue", "Wed", "Thu"]})
         devs = self.cfg.setdefault("devices", [])
@@ -2637,10 +2639,16 @@ def make_handler(st, mon, cfg):
                 return self.send(200, MANIFEST, "application/manifest+json")
             if path == "/icon.svg":
                 return self.send(200, ICON_SVG, "image/svg+xml")
+            if path == "/logo.png":
+                try:
+                    with open(os.path.join(HERE, "show-logo.png"), "rb") as fh:
+                        return self.send(200, fh.read(), "image/png")
+                except OSError:
+                    return self.send(200, ICON_SVG, "image/svg+xml")
             if path == "/api/status":
                 snap = st.snapshot()
                 snap["summary"] = summarize(snap)
-                snap["show_name"] = cfg.get("show_name", "My Light Show")
+                snap["show_name"] = cfg.get("show_name", "Lights In The Canyon")
                 snap["quick_playlists"] = cfg.get("quick_playlists", [])
                 lu = str(cfg.get("listen_url") or "https://player.pulsemesh.io").strip()
                 snap["listen_url"] = lu if lu.startswith(("https://", "http://")) else ""
@@ -2849,7 +2857,7 @@ def widget_feed(snap, cfg):
     s = summarize(snap)
     f = snap["fpp"]
     return {
-        "show": cfg.get("show_name", "My Light Show"),
+        "show": cfg.get("show_name", "Lights In The Canyon"),
         "level": s["level"],
         "headline": ("Show playing" if f.get("status") == "playing" else
                      "FPP offline" if not f.get("online") else f"Show {f.get('status')}"),

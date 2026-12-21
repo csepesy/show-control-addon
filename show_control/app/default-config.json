@@ -1,5 +1,5 @@
 {
-  "show_name": "My Light Show",
+  "show_name": "Lights In The Canyon",
   "port": 8088,
   "poll_seconds": 10,
   "offline_after_misses": 2,

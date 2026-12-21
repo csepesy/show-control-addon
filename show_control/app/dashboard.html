@@ -7,8 +7,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#070b16">
 <link rel="manifest" href="manifest.json">
-<link rel="icon" href="icon.svg">
-<link rel="apple-touch-icon" href="icon.svg">
+<link rel="icon" href="logo.png">
+<link rel="apple-touch-icon" href="logo.png">
 <title>Show Control</title>
 <style>
   :root {
@@ -34,7 +34,7 @@
   .wrap > *, .cols > *, .hero > * { min-width: 0; }
 
   header { display: flex; align-items: center; gap: 12px; padding: 2px 4px 4px; }
-  header img { width: 38px; height: 38px; filter: drop-shadow(0 0 10px rgba(255, 211, 77, .35)); }
+  header img { width: 52px; height: 52px; border-radius: 50%; filter: drop-shadow(0 0 10px rgba(255, 140, 60, .35)); }
   .title { flex: 1; min-width: 0; }
   h1 { font-size: 21px; margin: 0; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .updated { color: var(--faint); font-size: 12px; }
@@ -343,7 +343,7 @@
 <body>
 <div class="wrap">
   <header>
-    <img src="icon.svg" alt="">
+    <img src="logo.png" alt="Lights In The Canyon">
     <div class="title">
       <h1 id="title">Show Control</h1>
       <div class="updated" id="updated">Connecting…</div>
