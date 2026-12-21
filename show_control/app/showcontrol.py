@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.44"
+VERSION = "1.45"
 
 
 # --------------------------------------------------------------------------
@@ -2021,6 +2021,16 @@ class Monitor:
                 problems.append(f"{gn} {gs}")
             else:
                 gtxt = " Garage closed."
+        fd = next(((nm, d) for nm, d in devs.items() if d.get("kind") == "door" and "front door" in nm.lower()), None)
+        if fd:
+            fn, fdd = fd
+            fs = norm(fdd.get("state"))
+            if not fdd.get("online") or fs in ("unavailable", "unknown", "not found"):
+                problems.append(f"{fn} status unknown")
+            elif fs != "closed":
+                problems.append(f"{fn} {fs}")
+            else:
+                gtxt += " Front door closed."
         w = self.st.weather or {}
         if w.get("issues"):
             problems.append("Weather: " + "; ".join(w["issues"]))
