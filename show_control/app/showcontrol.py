@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.43"
+VERSION = "1.44"
 
 
 # --------------------------------------------------------------------------
@@ -2689,6 +2689,9 @@ def summarize(snap):
     down = [n for n, c in ctrls.items() if not c["online"]]
     if down:
         problems.append(f"{len(down)} controller{'s' if len(down) > 1 else ''} offline")
+    smoke = [n for n, d in snap["devices"].items() if d.get("kind") == "smoke" and norm(d.get("state")) == "smoke"]
+    for n in smoke:
+        problems.insert(0, f"SMOKE: {n}")
     for n, d in snap["devices"].items():
         if d.get("kind") == "garage" and norm(d.get("state")) in ("open", "opening"):
             problems.append(f"{n} open")
@@ -2697,7 +2700,7 @@ def summarize(snap):
         elif d.get("group") == "Show gear" and norm(d.get("state")) == "off":
             problems.append(f"{n} off")
     return {"controllers_up": up, "controllers_total": len(ctrls), "problems": problems,
-            "level": "bad" if (down or not snap["fpp"].get("online")) else
+            "level": "bad" if (down or smoke or not snap["fpp"].get("online")) else
                      ("warn" if problems else "ok")}
 
 
@@ -2742,6 +2745,14 @@ def widget_feed(snap, cfg):
         "gear_off": [n for n, d in snap["devices"].items() if d.get("group") == "Show gear"
                      and d.get("state") != "not found" and (not d.get("online") or norm(d.get("state")) != "on")],
         "garage": next((d["state"] for d in snap["devices"].values() if d.get("kind") == "garage"), None),
+        "front_door": next((d["state"] for n, d in snap["devices"].items()
+                            if d.get("kind") == "door" and "front door" in n.lower()), None),
+        "smoke": next((d["state"] for d in snap["devices"].values() if d.get("kind") == "smoke"), None),
+        "weather": ({"temp": ((snap.get("weather") or {}).get("now") or {}).get("temp"),
+                     "unit": (snap.get("weather") or {}).get("unit", "°"),
+                     "cond": ((snap.get("weather") or {}).get("now") or {}).get("cond"),
+                     "issues": (snap.get("weather") or {}).get("issues", [])}
+                    if snap.get("weather") else None),
         "hottest": hottest_temp(snap["fpp"]),
         "device_kinds": {n: d["kind"] for n, d in snap["devices"].items()},
         "problems": s["problems"],
