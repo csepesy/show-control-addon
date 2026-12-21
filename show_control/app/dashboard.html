@@ -583,6 +583,13 @@ function render(d) {
     sum.controllers_up === sum.controllers_total ? "good" : "badv"));
   if (gear.length) st.append(stat("Show gear on", gearOn, gear.length, gearOn === gear.length ? "good" : "warnv"));
   if (garage) { const gs = low(garage[1].state); st.append(stat("Garage", gs ? gs[0].toUpperCase() + gs.slice(1) : "?", null, gs === "closed" ? "good" : "warnv")); }
+  const fdoor = devs.find(([n, x]) => x.kind === "door" && /front door/i.test(n));
+  if (fdoor) {
+    const fs = low(fdoor[1].state);
+    const known = fdoor[1].online && (fs === "open" || fs === "closed");
+    st.append(stat("Front door", known ? fs[0].toUpperCase() + fs.slice(1) : fs === "not found" ? "Not found" : "?", null,
+      fs === "closed" ? "good" : fs === "open" ? "badv" : "warnv"));
+  }
   const temps = Object.entries(f.sensors || {}).filter(([k]) => /temp/i.test(k) || low((f.sensor_types || {})[k]).startsWith("temp"))
     .map(([, v]) => parseFloat(v)).filter((n) => !isNaN(n));
   if (temps.length) { const hi = Math.max(...temps); st.append(stat("Hottest temp", hi.toFixed(1) + "°C", null, hi > 70 ? "warnv" : "")); }
