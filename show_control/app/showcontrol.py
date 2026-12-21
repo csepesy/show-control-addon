@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.49"
+VERSION = "1.50"
 
 
 # --------------------------------------------------------------------------
@@ -1678,9 +1678,32 @@ class Monitor:
         """Some controllers reboot on purpose at the start of the show (the projector Pi restarts
         so the projector sees the HDMI output). Don't flag or 'fix' that during the first minutes."""
         n = self.night
-        if name not in self.restart_names() or not n:
+        if not n:
+            return False
+        if name in self.waits_for() and self.waiting_on_network(name):
+            return True
+        if name not in self.restart_names():
             return False
         return now() - n["start"] < float(self.night_cfg.get("expected_restart_minutes", 15)) * 60
+
+    def waits_for(self):
+        """Controllers that can't connect until another device is up (K4 is on Wi-Fi from the
+        Outside Eero Extender, which only powers on with the show)."""
+        return self.night_cfg.get("wait_for", {"K4": "Outside Eero Extender"})
+
+    def waiting_on_network(self, name):
+        """At the start of the show, give a controller time to join after the device it depends on
+        comes up: no recovery or alerts until that device has been on for a few minutes
+        (wait_for_minutes, default 5), and never longer than wait_for_max_minutes (default 20)."""
+        n = self.night
+        if not n or now() - n["start"] >= float(self.night_cfg.get("wait_for_max_minutes", 20)) * 60:
+            return False
+        d = self.st.devices.get(self.waits_for().get(name, ""))
+        if d is None:
+            return False
+        if not d.get("online") or norm(d.get("state")) != "on":
+            return True
+        return now() - max(d.get("since") or 0, n["start"]) < float(self.night_cfg.get("wait_for_minutes", 5)) * 60
 
     def update_show_hours(self):
         """Show hours = sunset until tonight's show ends (not the early morning)."""
@@ -2241,7 +2264,8 @@ class Monitor:
                  if e["kind"] == "controller" and ("went OFFLINE" in e["text"] or "stopped responding" in e["text"])]
         grace = float(self.night_cfg.get("expected_restart_minutes", 15)) * 60
         drops = [x for x, e in zip(drops, [e for e in evs if e["kind"] == "controller" and ("went OFFLINE" in e["text"] or "stopped responding" in e["text"])])
-                 if not (x in self.restart_names() and e["t"] - start < grace)]
+                 if not (x in self.restart_names() and e["t"] - start < grace)
+                 and not (x in self.waits_for() and e["t"] - start < float(self.night_cfg.get("wait_for_max_minutes", 20)) * 60)]
         reboots = [e["text"][len("Asked "):].split(" to reboot")[0] for e in evs
                    if e["kind"] == "power" and e["text"].startswith("Asked ")]
         cycles = [e["text"][len("Power-cycling "):].split(" (")[0] for e in evs
