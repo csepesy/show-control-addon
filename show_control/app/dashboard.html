@@ -36,7 +36,8 @@
   header { display: flex; align-items: center; gap: 12px; padding: 2px 4px 4px; }
   header img { width: 52px; height: 52px; border-radius: 50%; filter: drop-shadow(0 0 10px rgba(255, 140, 60, .35)); }
   .title { flex: 1; min-width: 0; }
-  h1 { font-size: 21px; margin: 0; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  h1 { font-size: 21px; margin: 0; letter-spacing: -.01em; line-height: 1.15; overflow-wrap: anywhere; }
+  @media (max-width: 480px) { h1 { font-size: 18px; } header img { width: 44px; height: 44px; } header { gap: 10px; } }
   .updated { color: var(--faint); font-size: 12px; }
   .pill { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 650; border: 1px solid var(--line); background: var(--tile); }
   .pill .d { width: 8px; height: 8px; border-radius: 50%; }
@@ -510,7 +511,7 @@ function stat(label, value, total, cls) {
   return s;
 }
 
-let showT = null;
+let showT = null, songEnd = null;
 function fmtLeft(sec) {
   sec = Math.max(0, Math.round(sec));
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
@@ -519,6 +520,8 @@ function fmtLeft(sec) {
 function tickShow() {
   const v = document.querySelector("#countdown .scv");
   if (v && showT) v.textContent = fmtLeft(showT.ts - Date.now() / 1000);
+  const sv = document.querySelector("#countdown .songleft");
+  if (sv && songEnd) sv.textContent = fmtLeft(songEnd - Date.now() / 1000);
 }
 setInterval(tickShow, 1000);
 function render(d) {
@@ -560,7 +563,17 @@ function render(d) {
   if (f.volume != null) { const c = el("span", "chip", "Volume"); c.append(el("b", null, f.volume + "%")); ch.append(c); }
   const cd = $("countdown"); cd.replaceChildren();
   showT = null;
-  if (playing && f.time_remaining) cd.append(el("div", "big", f.time_remaining), el("div", "lbl", "left in song"));
+  let secLeft = f.seconds_remaining != null ? Number(f.seconds_remaining) : null;
+  if (secLeft == null && /^\d+:\d\d(:\d\d)?$/.test(f.time_remaining || "")) secLeft = f.time_remaining.split(":").reduce((a, b) => a * 60 + Number(b), 0);
+  if (playing && secLeft != null) {
+    // Count down locally every second; only re-sync when FPP's number drifts (new song, seek)
+    const est = Math.min(Date.now() / 1000, d.updated || Infinity) + secLeft;
+    if (!songEnd || Math.abs(est - songEnd) > 2.5) songEnd = est;
+    cd.append(el("div", "big songleft", fmtLeft(songEnd - Date.now() / 1000)), el("div", "lbl", "left in song"));
+  } else if (playing && f.time_remaining) {
+    songEnd = null;
+    cd.append(el("div", "big", f.time_remaining), el("div", "lbl", "left in song"));
+  } else songEnd = null;
   if (playing && f.scheduled_end_ts) {
     showT = { ts: f.scheduled_end_ts, end: true };
     const b = el("div", "showcd end"); b.append(el("span", "scl", "Show ends in "), el("b", "scv"), el("span", "sct", " · " + clock(f.scheduled_end_ts)));
