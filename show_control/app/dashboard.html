@@ -458,7 +458,7 @@ const ago = (t) => { if (!t) return "never"; const s = Math.max(0, Math.round(Da
   if (s < 86400) return Math.round(s / 3600) + "h"; return Math.round(s / 86400) + "d"; };
 const clock = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const low = (s) => String(s ?? "").toLowerCase();
-const icons = { door: "🚪", light: "💡", power: "🔌", network: "📶", fan: "🌀", radio: "📻", sensor: "🌡️", other: "⚙️" };
+const icons = { door: "🚪", smoke: "🔥", light: "💡", power: "🔌", network: "📶", fan: "🌀", radio: "📻", sensor: "🌡️", other: "⚙️" };
 const isOn = (s) => ["on", "open", "opening", "home", "online", "playing"].includes(low(s));
 
 async function post(url, body) {
@@ -728,7 +728,7 @@ function linkBtn(name, label) {
 function devTile(name, dev) {
   const state = low(dev.state);
   const on = dev.online && isOn(state);
-  const problem = !dev.online || (dev.group === "Show gear" && state === "off");
+  const problem = !dev.online || (dev.group === "Show gear" && state === "off") || state === "smoke";
   const t = el("div", "dev" + (on ? " onstate" : " offstate") + (problem ? " problem" : ""));
   const txt = el("div", "txt");
   txt.append(el("div", "nm", name),

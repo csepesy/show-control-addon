@@ -89,6 +89,21 @@
       "group": "Around the house"
     },
     {
+      "name": "Garage Smoke Detector",
+      "kind": "smoke",
+      "match": "Garage Smoke Detector",
+      "domain": "binary_sensor",
+      "device_class": [
+        "smoke",
+        "safety"
+      ],
+      "map": {
+        "on": "SMOKE",
+        "off": "clear"
+      },
+      "group": "Around the house"
+    },
+    {
       "name": "FM Transmitter",
       "kind": "radio",
       "match": "FM Transmitter",
@@ -172,6 +187,28 @@
     "ha_notify_service": "notify.mobile_app_chris_iphone"
   },
   "rules": [
+    {
+      "name": "Smoke in the garage",
+      "when": {
+        "device": "Garage Smoke Detector",
+        "is": "SMOKE"
+      },
+      "for_seconds": 0,
+      "repeat_minutes": 5,
+      "do": [
+        {
+          "notify": "SMOKE detected by the Garage Smoke Detector!",
+          "title": "\ud83d\udd25 Garage smoke alarm",
+          "priority": "high"
+        }
+      ],
+      "when_cleared": [
+        {
+          "notify": "Garage Smoke Detector is clear again"
+        }
+      ],
+      "description": "Always on, day or night: alert right away if the garage smoke detector trips"
+    },
     {
       "name": "Controller down during the show",
       "description": "Push alert if any controller is offline for 1 minute while playing",

@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.41"
+VERSION = "1.42"
 
 
 # --------------------------------------------------------------------------
@@ -903,7 +903,13 @@ class Monitor:
             if links.get(d["name"]):
                 ent, note = links[d["name"]], ""
             else:
-                ent, note = match_plug(label, binaries if d.get("domain") == "binary_sensor" else switches)
+                if d.get("domain") == "binary_sensor":
+                    want_dc = d.get("device_class")
+                    want_dc = [want_dc] if isinstance(want_dc, str) else want_dc
+                    cands = [(e, n) for e, n, dc in sensors_all if dc in want_dc] if want_dc else binaries
+                    ent, note = match_plug(label, cands or [(e, n) for e, n, dc in sensors_all])
+                else:
+                    ent, note = match_plug(label, switches)
             if ent != self.dev_entity.get(d["name"]):
                 self.st.event("plug", f"{d['name']} is {ent}" if ent else
                               f"No Home Assistant switch found for {d['name']} ({note})")
@@ -1592,6 +1598,15 @@ class Monitor:
                        "do": [{"notify": "Front door has been open 5 minutes and the show is on", "title": "Front door open"}],
                        "description": "Alert if the front door is open 5 minutes between sunset and the end of the show"}
 
+    SMOKE = {"name": "Garage Smoke Detector", "kind": "smoke", "match": "Garage Smoke Detector", "domain": "binary_sensor",
+             "device_class": ["smoke", "safety"], "map": {"on": "SMOKE", "off": "clear"}, "group": "Around the house"}
+    SMOKE_RULE = {"name": "Smoke in the garage", "when": {"device": "Garage Smoke Detector", "is": "SMOKE"},
+                  "for_seconds": 0, "repeat_minutes": 5,
+                  "do": [{"notify": "SMOKE detected by the Garage Smoke Detector!", "title": "🔥 Garage smoke alarm",
+                          "priority": "high"}],
+                  "when_cleared": [{"notify": "Garage Smoke Detector is clear again"}],
+                  "description": "Always on, day or night: alert right away if the garage smoke detector trips"}
+
     def migrate_rules(self):
         """Older configs alerted about the garage any time the sun was down (even at 7 AM).
         Limit that rule to show hours: sunset until tonight's show ends. Also add the front door."""
@@ -1602,7 +1617,12 @@ class Monitor:
         if not any(d.get("name") == "Front Door" for d in devs):
             i = next((k + 1 for k, d in enumerate(devs) if d.get("name") == "Garage Door"), 0)
             devs.insert(i, dict(self.FRONT_DOOR))
+        if not any(d.get("name") == "Garage Smoke Detector" for d in devs):
+            i = next((k + 1 for k, d in enumerate(devs) if d.get("name") == "Front Door"), 0)
+            devs.insert(i, json.loads(json.dumps(self.SMOKE)))
         rules = self.cfg.setdefault("rules", [])
+        if not any(r.get("name") == self.SMOKE_RULE["name"] for r in rules):
+            rules.insert(0, json.loads(json.dumps(self.SMOKE_RULE)))
         if not any(r.get("name") == self.FRONT_DOOR_RULE["name"] for r in rules):
             i = next((k + 1 for k, r in enumerate(rules) if "Garage" in r.get("name", "")), len(rules))
             rules.insert(i, json.loads(json.dumps(self.FRONT_DOOR_RULE)))
