@@ -129,11 +129,18 @@
   .garage .nm { font-size: 15px; }
   .garage .stt { font-size: 13px; font-weight: 650; }
   .garage.isopen { border-color: rgba(248, 113, 113, .5); background: rgba(248, 113, 113, .08); }
-  .garage.isopen .stt { color: var(--warn); }
+  .garage.isopen .stt { color: var(--bad); }
   .garage.isclosed .stt { color: var(--ok); }
   .garage button { min-width: 96px; }
   .garage button.open { color: var(--ok); border-color: rgba(52, 211, 153, .4); }
-  .garage button.close { color: var(--warn); border-color: rgba(251, 191, 36, .45); }
+  .garage button.close { color: var(--bad); border-color: rgba(248, 113, 113, .5); }
+  .garage.isclosed { border-color: rgba(52, 211, 153, .35); }
+  .dev.safe { border-color: rgba(52, 211, 153, .35); }
+  .dev.safe .stt { color: var(--ok); }
+  .dev.safe .ic { filter: none; opacity: 1; }
+  .dev.alarm { border-color: rgba(248, 113, 113, .55); background: rgba(248, 113, 113, .09); }
+  .dev.alarm .stt { color: var(--bad); font-weight: 650; }
+  .dev.alarm .ic { filter: none; opacity: 1; }
 
   details.panel { padding: 0; }
   summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 12px; padding: 16px 18px; user-select: none; }
@@ -475,7 +482,7 @@ const SVGNS = "http://www.w3.org/2000/svg";
 function garageIcon(state) {
   const st = low(state);
   const open = st === "open", moving = st === "opening" || st === "closing";
-  const color = open ? "#fbbf24" : moving ? "#7dd3fc" : "#34d399";
+  const color = open ? "#f87171" : moving ? "#7dd3fc" : "#34d399";
   const svg = document.createElementNS(SVGNS, "svg");
   svg.setAttribute("viewBox", "0 0 48 40"); svg.setAttribute("width", "44"); svg.setAttribute("height", "37");
   const add = (tag, attrs) => { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); svg.append(e); };
@@ -748,7 +755,12 @@ function devTile(name, dev) {
   const state = low(dev.state);
   const on = dev.online && isOn(state);
   const problem = !dev.online || (dev.group === "Show gear" && state === "off") || state === "smoke";
-  const t = el("div", "dev" + (on ? " onstate" : " offstate") + (problem ? " problem" : ""));
+  // Doors and the smoke detector: green when safe, red when not
+  const sensorish = dev.kind === "door" || dev.kind === "smoke";
+  const safe = sensorish && dev.online && (state === "closed" || state === "clear");
+  const alarm = sensorish && dev.online && !safe && state !== "not found";
+  const t = el("div", "dev" + (sensorish ? (safe ? " safe" : alarm ? " alarm" : " problem")
+    : (on ? " onstate" : " offstate") + (problem ? " problem" : "")));
   const txt = el("div", "txt");
   txt.append(el("div", "nm", name),
     el("div", "stt", (!dev.online ? (state === "not found" ? "Not found" : "Unreachable") : (dev.state ?? "unknown")) + (dev.note ? " · " + dev.note : "")));
