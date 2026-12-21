@@ -128,7 +128,7 @@
   .garage { grid-column: 1 / -1; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 14px; padding: 12px 16px; }
   .garage .nm { font-size: 15px; }
   .garage .stt { font-size: 13px; font-weight: 650; }
-  .garage.isopen { border-color: rgba(251, 191, 36, .45); background: rgba(251, 191, 36, .07); }
+  .garage.isopen { border-color: rgba(248, 113, 113, .5); background: rgba(248, 113, 113, .08); }
   .garage.isopen .stt { color: var(--warn); }
   .garage.isclosed .stt { color: var(--ok); }
   .garage button { min-width: 96px; }
@@ -286,6 +286,8 @@
 .rflogo{width:52px;height:52px;margin:-10px -6px -10px -12px;filter:drop-shadow(0 0 8px rgba(255,80,80,.4))}
 .wxp{display:grid;grid-template-columns:auto 1fr;gap:14px 28px;align-items:center;background:linear-gradient(135deg,rgba(56,189,248,.14),rgba(124,92,255,.08) 60%,rgba(255,255,255,.02))}
 @media (max-width:760px){.wxp{grid-template-columns:1fr}}
+.wxp>*{min-width:0}
+@media (max-width:600px){.ph:has(#rfseg){flex-wrap:wrap;gap:10px}#rfseg{max-width:100%}#rfseg button{padding-left:9px;padding-right:9px}}
 .wxnow{display:flex;align-items:center;gap:14px}
 .wxico{font-size:46px;line-height:1;filter:drop-shadow(0 4px 12px rgba(56,189,248,.35))}
 .wxtemp{font-size:38px;font-weight:700;letter-spacing:-.03em;line-height:1}
@@ -522,7 +524,17 @@ function render(d) {
   $("pilltext").textContent = sum.level === "ok" ? "All good" : sum.level === "warn" ? "Heads up" : "Problem";
 
   const al = $("alerts"); al.replaceChildren();
-  for (const p of sum.problems) al.append(el("div", "alert" + (sum.level === "bad" ? "" : " w"), p));
+  // Before the show, FPP, controllers and show gear being off is normal: don't flag it
+  const showOn = f.online && f.status === "playing";
+  const gearNames = Object.entries(d.devices || {}).filter(([, v]) => v.group === "Show gear").map(([n]) => n);
+  const probs = sum.problems.filter((p) => showOn || (!/^(fpp offline|\d+ controllers? offline)$/i.test(p)
+    && !gearNames.some((g) => p === `${g} off` || p === `${g} unreachable` || p === `${g} not found`)));
+  for (const p of probs) al.append(el("div", "alert" + (sum.level === "bad" ? "" : " w"), p));
+  if (!showOn && probs.length < sum.problems.length) {
+    const lv = probs.length ? "warn" : "ok";
+    $("pill").className = "pill " + lv;
+    $("pilltext").textContent = lv === "ok" ? "All good" : "Heads up";
+  }
 
   // now playing
   const playing = f.online && f.status === "playing";
@@ -546,7 +558,7 @@ function render(d) {
     showT = { ts: f.scheduled_end_ts, end: true };
     const b = el("div", "showcd end"); b.append(el("span", "scl", "Show ends in "), el("b", "scv"), el("span", "sct", " · " + clock(f.scheduled_end_ts)));
     cd.append(b);
-  } else if (!playing && f.online && f.next_start_ts && f.next_start_ts * 1000 > Date.now()) {
+  } else if (!playing && f.next_start_ts && f.next_start_ts * 1000 > Date.now()) {
     showT = { ts: f.next_start_ts, end: false };
     const b = el("div", "showcd start"); b.append(el("div", "big scv"), el("div", "lbl", "until the show starts · " + clock(f.next_start_ts)));
     cd.append(b);
@@ -582,7 +594,7 @@ function render(d) {
   st.append(stat("Controllers online", sum.controllers_up, sum.controllers_total,
     sum.controllers_up === sum.controllers_total ? "good" : "badv"));
   if (gear.length) st.append(stat("Show gear on", gearOn, gear.length, gearOn === gear.length ? "good" : "warnv"));
-  if (garage) { const gs = low(garage[1].state); st.append(stat("Garage", gs ? gs[0].toUpperCase() + gs.slice(1) : "?", null, gs === "closed" ? "good" : "warnv")); }
+  if (garage) { const gs = low(garage[1].state); st.append(stat("Garage", gs ? gs[0].toUpperCase() + gs.slice(1) : "?", null, gs === "closed" ? "good" : (gs === "open" || gs === "opening") ? "badv" : "warnv")); }
   const fdoor = devs.find(([n, x]) => x.kind === "door" && /front door/i.test(n));
   if (fdoor) {
     const fs = low(fdoor[1].state);
