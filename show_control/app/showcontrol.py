@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.51"
+VERSION = "1.52"
 
 
 # --------------------------------------------------------------------------
@@ -1673,7 +1673,7 @@ class Monitor:
                 r["description"] = "Alert if the garage door is open 5 minutes between sunset and the end of the show"
 
     def digest_window(self):
-        return float(self.night_cfg.get("start_digest_minutes", 10)) * 60
+        return float(self.night_cfg.get("start_digest_minutes", 3)) * 60
 
     def hold_for_digest(self, message, title, priority):
         """At the start of the show lots of things settle at once. Collect those alerts and send
