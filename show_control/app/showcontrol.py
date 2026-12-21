@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.47"
+VERSION = "1.48"
 
 
 # --------------------------------------------------------------------------
@@ -2739,6 +2739,8 @@ def summarize(snap):
         problems.insert(0, f"SMOKE: {n}")
     for n, d in snap["devices"].items():
         if d.get("kind") == "garage" and norm(d.get("state")) in ("open", "opening"):
+            problems.append(f"{n} open")
+        if d.get("kind") == "door" and "front door" in n.lower() and norm(d.get("state")) == "open":
             problems.append(f"{n} open")
         if not d.get("online"):
             problems.append(f"{n} {'not found' if d.get('state') == 'not found' else 'unreachable'}")
