@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.45"
+VERSION = "1.46"
 
 
 # --------------------------------------------------------------------------
@@ -1051,6 +1051,20 @@ class Monitor:
             if not info.get("online"):
                 merged.update(status="offline", playlist="", sequence="", time_remaining="")
             self.st.fpp = merged
+        # Remember the next scheduled show, so the countdown survives restarts while FPP is off
+        if merged.get("online") and merged.get("next_start_ts"):
+            ns = {"ts": merged["next_start_ts"], "playlist": merged.get("next_playlist", ""),
+                  "start": merged.get("next_start", "")}
+            if self.done.get("next_show") != ns:
+                self.mark_done("next_show", ns)
+        elif not merged.get("online") and not merged.get("next_start_ts"):
+            ns = self.done.get("next_show")
+            if not (isinstance(ns, dict) and (ns.get("ts") or 0) > now()):
+                ns = self.fallback_next_show()
+            if isinstance(ns, dict) and (ns.get("ts") or 0) > now():
+                with self.st.lock:
+                    self.st.fpp.update(next_start_ts=ns["ts"], next_playlist=ns.get("playlist", ""),
+                                       next_start=ns.get("start", ""))
         if prev.get("online") != merged.get("online") and self.st.updated:
             self.st.event("fpp", "FPP is " + ("back online" if merged["online"] else "OFFLINE"))
         elif prev.get("status") != merged.get("status") and self.st.updated:
@@ -1475,6 +1489,25 @@ class Monitor:
         self.st.event("show", "Weekly summary: " + self.week_text(w))
         self.actions.notify(self.week_text(w), "This week's shows")
 
+    def fallback_next_show(self):
+        """FPP is powered off during the day, so use the usual start time from config
+        (show_night.usual_start, e.g. {"time": "17:01", "days": ["Sun", "Mon", ...]})."""
+        us = self.night_cfg.get("usual_start") or {}
+        try:
+            hh, mm = [int(x) for x in str(us.get("time", "")).split(":")[:2]]
+        except ValueError:
+            return None
+        names = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+        days = {names.index(str(x).lower()[:3]) for x in us.get("days", names) if str(x).lower()[:3] in names}
+        base = dt.datetime.now()
+        for i in range(8):
+            c = (base + dt.timedelta(days=i)).replace(hour=hh, minute=mm, second=0, microsecond=0)
+            if c.weekday() in days and c.timestamp() > now():
+                pl = (self.night_cfg.get("playlists") or [""])[0]
+                return {"ts": c.timestamp(), "playlist": pl,
+                        "start": c.strftime("%a %b %-d @ %-I:%M %p") + " (usual time)"}
+        return None
+
     def load_done(self):
         try:
             with open(self.state_path, encoding="utf-8") as fh:
@@ -1610,6 +1643,8 @@ class Monitor:
     def migrate_rules(self):
         """Older configs alerted about the garage any time the sun was down (even at 7 AM).
         Limit that rule to show hours: sunset until tonight's show ends. Also add the front door."""
+        self.cfg.setdefault("show_night", {}).setdefault(
+            "usual_start", {"time": "17:01", "days": ["Sun", "Mon", "Tue", "Wed", "Thu"]})
         devs = self.cfg.setdefault("devices", [])
         for d in devs:   # Walmart Tree's plug is a power supply for show gear, not a light (Chris, 2026-12-20)
             if d.get("name") == "Walmart Tree" and d.get("group") == "Lights":

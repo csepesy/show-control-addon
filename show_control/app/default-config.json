@@ -365,7 +365,17 @@
     ],
     "playlists": [
       "Christmas 2026"
-    ]
+    ],
+    "usual_start": {
+      "time": "17:01",
+      "days": [
+        "Sun",
+        "Mon",
+        "Tue",
+        "Wed",
+        "Thu"
+      ]
+    }
   },
   "hide_cameras": [
     "backyard"
