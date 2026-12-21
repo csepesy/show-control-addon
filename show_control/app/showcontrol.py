@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.50"
+VERSION = "1.51"
 
 
 # --------------------------------------------------------------------------
@@ -546,6 +546,7 @@ class Actions:
         self.ha = ha
         self.demo = demo
         self.power_cycle_fn = lambda name, why: None
+        self.hold_fn = lambda message, title, priority: False   # True = held for a combined alert
         self.entity_for = lambda dev: dev.get("entity")
 
     def fill(self, text, ctx):
@@ -625,7 +626,10 @@ class Actions:
         else:
             raise ValueError(f"{name} has no way to be switched (needs an entity or set_url)")
 
-    def notify(self, message, title="Show Control", priority=None):
+    def notify(self, message, title="Show Control", priority=None, force=False):
+        if not force and self.hold_fn(message, title, priority):
+            self.st.event("notify", f"{title}: {message} (held for the show-start alert)")
+            return
         n = self.cfg.get("notify", {})
         sent = []
         if n.get("ntfy_topic"):
@@ -752,6 +756,7 @@ class Monitor:
         self.fpp = FPPSource(cfg.get("fpp"))
         self.ha = HomeAssistant(cfg.get("home_assistant"))
         self.actions = Actions(cfg, st, self.fpp, self.ha, demo)
+        self.actions.hold_fn = self.hold_for_digest
         self.actions.power_cycle_fn = self.recover
         self.dev_entity = {}       # device name -> entity found by name
         self.actions.entity_for = lambda dev: dev.get("entity") or self.dev_entity.get(dev["name"])
@@ -1667,6 +1672,47 @@ class Monitor:
                 r["only_if"] = {"show_hours": True}
                 r["description"] = "Alert if the garage door is open 5 minutes between sunset and the end of the show"
 
+    def digest_window(self):
+        return float(self.night_cfg.get("start_digest_minutes", 10)) * 60
+
+    def hold_for_digest(self, message, title, priority):
+        """At the start of the show lots of things settle at once. Collect those alerts and send
+        them as one message when the window ends. Smoke alarms always go out right away."""
+        n = self.night
+        if not n or n.get("digest_sent") or self.digest_window() <= 0:
+            return False
+        if now() - n["start"] >= self.digest_window():
+            return False
+        if "smoke" in f"{title} {message}".lower():
+            return False
+        n.setdefault("held", []).append({"t": now(), "title": title, "message": message,
+                                         "high": str(priority) in ("high", "urgent", "max", "5", "4")})
+        self.save_night(n)
+        return True
+
+    def send_digest(self):
+        n = self.night
+        if not n or n.get("digest_sent") or now() - n["start"] < self.digest_window():
+            return
+        n["digest_sent"] = True
+        held = n.pop("held", [])
+        self.save_night(n)
+        if not held:
+            return
+        if len(held) == 1:
+            self.actions.notify(held[0]["message"], held[0]["title"], "high" if held[0]["high"] else None, force=True)
+            return
+        lines, seen = [], set()
+        for h in held:
+            line = h["message"] if h["title"] in ("Show Control", "") or h["message"].startswith(h["title"]) \
+                else f"{h['title']}: {h['message']}"
+            if line not in seen:
+                seen.add(line)
+                lines.append("• " + line)
+        mins = int(self.digest_window() // 60)
+        self.actions.notify(f"{len(lines)} updates from the first {mins} minutes:\n" + "\n".join(lines),
+                            "Show started", "high" if any(h["high"] for h in held) else None, force=True)
+
     def save_night(self, n):
         self.done["night"] = ({k: v for k, v in n.items() if k != "idle_since"} if n else None)
         self.save_state()
@@ -1744,6 +1790,10 @@ class Monitor:
                     self.st.event("controller", f"{nm} didn't come back after its scheduled restart")
                     self.actions.notify(f"{nm} didn't come back after its scheduled restart at the start of the show.",
                                         f"{nm} still down", "high")
+        try:
+            self.send_digest()
+        except Exception as e:
+            self.st.event("system", f"Couldn't send the show-start alert: {e}")
         playing = f.get("online") and f.get("status") == "playing"
         # Only the real show counts: a single test sequence or another playlist doesn't start a show night
         show_lists = [norm(x) for x in (nc.get("playlists") or self.cfg.get("quick_playlists") or [])]
