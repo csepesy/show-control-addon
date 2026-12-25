@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.55"
+VERSION = "1.56"
 
 
 # --------------------------------------------------------------------------
@@ -2654,8 +2654,12 @@ def make_handler(st, mon, cfg):
                 snap["listen_url"] = lu if lu.startswith(("https://", "http://")) else ""
                 # FPPMon has no published app link: default to its App Store page (which has an Open
                 # button); a Shortcuts link like shortcuts://run-shortcut?name=FPPMon opens it in one tap
-                fu = str(cfg.get("fppmon_url") or "https://apps.apple.com/app/id6445864655").strip()
-                snap["fppmon_url"] = fu if fu.startswith(("https://", "http://", "shortcuts://", "fppmon://")) else ""
+                store = "https://apps.apple.com/app/id6445864655"
+                fu = str(cfg.get("fppmon_url") or "").strip().strip("`'\"\u201c\u201d\u2018\u2019 ").replace(" ", "%20")
+                if fu.lower().startswith("shortcuts://"):
+                    fu = "shortcuts://" + fu[len("shortcuts://"):]
+                # never hide the button: anything that isn't a usable link falls back to the App Store page
+                snap["fppmon_url"] = fu if fu.lower().startswith(("https://", "http://", "shortcuts://", "fppmon://")) else store
                 return self.send(200, snap)
             if path.startswith("/api/camera/") or path.startswith("/api/camera-stream/"):
                 return self.camera(path)
