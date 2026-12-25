@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.54"
+VERSION = "1.55"
 
 
 # --------------------------------------------------------------------------
@@ -2652,6 +2652,10 @@ def make_handler(st, mon, cfg):
                 snap["quick_playlists"] = cfg.get("quick_playlists", [])
                 lu = str(cfg.get("listen_url") or "https://player.pulsemesh.io").strip()
                 snap["listen_url"] = lu if lu.startswith(("https://", "http://")) else ""
+                # FPPMon has no published app link: default to its App Store page (which has an Open
+                # button); a Shortcuts link like shortcuts://run-shortcut?name=FPPMon opens it in one tap
+                fu = str(cfg.get("fppmon_url") or "https://apps.apple.com/app/id6445864655").strip()
+                snap["fppmon_url"] = fu if fu.startswith(("https://", "http://", "shortcuts://", "fppmon://")) else ""
                 return self.send(200, snap)
             if path.startswith("/api/camera/") or path.startswith("/api/camera-stream/"):
                 return self.camera(path)
@@ -2962,6 +2966,8 @@ def main():
                 cfg["cloud_relay"]["push_key"] = opts["relay_push_key"].strip()
             if (opts.get("listen_url") or "").strip():
                 cfg["listen_url"] = opts["listen_url"].strip()
+            if (opts.get("fppmon_url") or "").strip():
+                cfg["fppmon_url"] = opts["fppmon_url"].strip()
             if opts.get("remote_falcon_access_token"):
                 cfg.setdefault("remote_falcon", {})
                 cfg["remote_falcon"]["access_token"] = opts["remote_falcon_access_token"].strip()
