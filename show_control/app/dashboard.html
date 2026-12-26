@@ -774,7 +774,7 @@ function linkBtn(name, label) {
 function devTile(name, dev) {
   const state = low(dev.state);
   const on = dev.online && isOn(state);
-  const problem = !dev.online || (dev.group === "Show gear" && state === "off") || state === "smoke";
+  const problem = !dev.online || (dev.group === "Show gear" && state === "off" && !dev.lead_in_wait) || state === "smoke";
   // Doors and the smoke detector: green when safe, red when not
   const sensorish = dev.kind === "door" || dev.kind === "smoke";
   const safe = sensorish && dev.online && (state === "closed" || state === "clear");
@@ -783,7 +783,8 @@ function devTile(name, dev) {
     : (on ? " onstate" : " offstate") + (problem ? " problem" : "")));
   const txt = el("div", "txt");
   txt.append(el("div", "nm", name),
-    el("div", "stt", (!dev.online ? (state === "not found" ? "Not found" : "Unreachable") : (dev.state ?? "unknown")) + (dev.note ? " · " + dev.note : "")));
+    el("div", "stt", (!dev.online ? (state === "not found" ? "Not found" : "Unreachable") : (dev.state ?? "unknown"))
+      + (dev.lead_in_wait && state === "off" ? " · waits for the lead-in" : "") + (dev.note ? " · " + dev.note : "")));
   t.append(el("div", "ic", icons[dev.kind] || icons.other), txt);
   if (dev.matchable) {
     if (state === "not found") {

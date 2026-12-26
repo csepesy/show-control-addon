@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.57"
+VERSION = "1.58"
 
 
 # --------------------------------------------------------------------------
@@ -1774,7 +1774,7 @@ class Monitor:
                 c["expected_restart"] = self.expected_restart(nm)
             # gear the playlist only switches on after its lead-in (the FM transmitter): don't flag it until then
             nl = self.night
-            lead_max = float(nc.get("lead_in_max_minutes", 20)) * 60
+            lead_max = float(nc.get("lead_in_max_minutes", 30)) * 60
             for nm in nc.get("on_after_lead_in", ["FM Transmitter"]):
                 d = self.st.devices.get(nm)
                 if d is None:
@@ -2834,7 +2834,7 @@ def summarize(snap):
             problems.append(f"{n} open")
         if not d.get("online"):
             problems.append(f"{n} {'not found' if d.get('state') == 'not found' else 'unreachable'}")
-        elif d.get("group") == "Show gear" and norm(d.get("state")) == "off":
+        elif d.get("group") == "Show gear" and norm(d.get("state")) == "off" and not d.get("lead_in_wait"):
             problems.append(f"{n} off")
     return {"controllers_up": up, "controllers_total": len(ctrls), "problems": problems,
             "level": "bad" if (down or smoke or not snap["fpp"].get("online")) else
@@ -2880,7 +2880,8 @@ def widget_feed(snap, cfg):
         "gear_total": sum(1 for d in snap["devices"].values()
                           if d.get("group") == "Show gear" and d.get("state") != "not found"),
         "gear_off": [n for n, d in snap["devices"].items() if d.get("group") == "Show gear"
-                     and d.get("state") != "not found" and (not d.get("online") or norm(d.get("state")) != "on")],
+                     and d.get("state") != "not found" and not d.get("lead_in_wait")
+                     and (not d.get("online") or norm(d.get("state")) != "on")],
         "garage": next((d["state"] for d in snap["devices"].values() if d.get("kind") == "garage"), None),
         "front_door": next((d["state"] for n, d in snap["devices"].items()
                             if d.get("kind") == "door" and "front door" in n.lower()), None),
