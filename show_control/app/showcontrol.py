@@ -36,7 +36,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "1.56"
+VERSION = "1.57"
 
 
 # --------------------------------------------------------------------------
@@ -1742,16 +1742,16 @@ class Monitor:
     def waiting_on_network(self, name):
         """At the start of the show, give a controller time to join after the device it depends on
         comes up: no recovery or alerts until that device has been on for a few minutes
-        (wait_for_minutes, default 5), and never longer than wait_for_max_minutes (default 20)."""
+        (wait_for_minutes, default 10), and never longer than wait_for_max_minutes (default 30)."""
         n = self.night
-        if not n or now() - n["start"] >= float(self.night_cfg.get("wait_for_max_minutes", 20)) * 60:
+        if not n or now() - n["start"] >= float(self.night_cfg.get("wait_for_max_minutes", 30)) * 60:
             return False
         d = self.st.devices.get(self.waits_for().get(name, ""))
         if d is None:
             return False
         if not d.get("online") or norm(d.get("state")) != "on":
             return True
-        return now() - max(d.get("since") or 0, n["start"]) < float(self.night_cfg.get("wait_for_minutes", 5)) * 60
+        return now() - max(d.get("since") or 0, n["start"]) < float(self.night_cfg.get("wait_for_minutes", 10)) * 60
 
     def update_show_hours(self):
         """Show hours = sunset until tonight's show ends (not the early morning)."""
@@ -2317,7 +2317,7 @@ class Monitor:
         grace = float(self.night_cfg.get("expected_restart_minutes", 15)) * 60
         drops = [x for x, e in zip(drops, [e for e in evs if e["kind"] == "controller" and ("went OFFLINE" in e["text"] or "stopped responding" in e["text"])])
                  if not (x in self.restart_names() and e["t"] - start < grace)
-                 and not (x in self.waits_for() and e["t"] - start < float(self.night_cfg.get("wait_for_max_minutes", 20)) * 60)]
+                 and not (x in self.waits_for() and e["t"] - start < float(self.night_cfg.get("wait_for_max_minutes", 30)) * 60)]
         reboots = [e["text"][len("Asked "):].split(" to reboot")[0] for e in evs
                    if e["kind"] == "power" and e["text"].startswith("Asked ")]
         cycles = [e["text"][len("Power-cycling "):].split(" (")[0] for e in evs
